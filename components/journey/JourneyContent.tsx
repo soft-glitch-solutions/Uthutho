@@ -101,13 +101,11 @@ export const JourneyContent: React.FC<JourneyContentProps> = ({
           hasDriverInJourney={hasDriverInJourney}
           isDriver={isDriver}
           onlineCount={onlineCount}
-          onNavigateToStopDetails={handleNavigateToStopDetails} // Pass navigation function
-          showChatAtBottom={showChatAtBottom}
+          onNavigateToStopDetails={handleNavigateToStopDetails}
           chatMessages={chatMessages}
           newMessage={newMessage}
           setNewMessage={setNewMessage}
           onSendMessage={onSendMessage}
-          currentUserId={currentUserId}
         />
         
         <StopDetailsModal

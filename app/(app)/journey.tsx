@@ -36,30 +36,21 @@ import { useChat } from '@/components/journey/hooks/useChat';
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 // Premium Header Component
-const PremiumHeader = ({ onBack, userProfile, colors }: any) => {
+const PremiumHeader = ({ onBack, onProfile, userProfile }: any) => {
   return (
     <View style={styles.headerTop}>
-      <TouchableOpacity 
-        onPress={onBack} 
-        style={styles.backBtn}
-      >
-        <ArrowLeft size={24} color="#FFF" />
+      <TouchableOpacity onPress={onBack} style={styles.backBtn}>
+        <ArrowLeft size={22} color="#FFF" />
       </TouchableOpacity>
-      
+
       <Text style={styles.brandText}>Uthutho</Text>
-      
-      <TouchableOpacity 
-        onPress={() => router.push('/profile')}
-        style={styles.profileBtn}
-      >
+
+      <TouchableOpacity onPress={onProfile} style={styles.profileBtn}>
         {userProfile?.avatar_url ? (
-          <Image
-            source={{ uri: userProfile.avatar_url }}
-            style={styles.avatarImage}
-          />
+          <Image source={{ uri: userProfile.avatar_url }} style={styles.avatarImage} />
         ) : (
           <View style={styles.avatarPlaceholder}>
-            <User color="#FFF" size={20} />
+            <User color="#FFF" size={18} />
           </View>
         )}
       </TouchableOpacity>
@@ -224,10 +215,10 @@ export default function JourneyScreen() {
       <StatusBar style="light" />
 
       <SafeAreaView style={styles.safeArea} edges={['top']}>
-        <PremiumHeader 
-          onBack={() => router.back()} 
-          userProfile={userProfile} 
-          colors={colors} 
+        <PremiumHeader
+          onBack={() => router.back()}
+          onProfile={() => router.push('/profile')}
+          userProfile={userProfile}
         />
 
         <View style={styles.greetingSection}>
