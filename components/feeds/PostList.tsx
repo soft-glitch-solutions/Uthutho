@@ -7,9 +7,12 @@ import PostCreation from './PostCreation';
 import PostCard from './PostCard';
 import EmptyPosts from './EmptyPosts';
 import NativeAd from './NativeAd'; // Import the NativeAd component
+import { useSubscription } from '@/context/SubscriptionContext';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const isDesktop = SCREEN_WIDTH >= 1024;
+
+type PostListItem = Post | { id: string; isAd: true };
 
 interface PostListProps {
   posts: Post[];
@@ -51,27 +54,31 @@ const PostList: React.FC<PostListProps> = ({
   isFollowingPreview = false,
 }) => {
   const desktopMode = isDesktop || propIsDesktop;
+  const { isAdFree } = useSubscription();
 
   // Intersperse ads into the posts list
-  const dataWithAds = posts.reduce((acc, post, index) => {
-    acc.push(post);
-    if ((index + 1) % 5 === 0) {
-      acc.push({ isAd: true, id: `ad-${index}` });
-    }
-    return acc;
-  }, []);
+  const dataWithAds: PostListItem[] = isAdFree
+    ? posts
+    : posts.reduce<PostListItem[]>((acc, post, index) => {
+        acc.push(post);
+        if ((index + 1) % 5 === 0) {
+          acc.push({ isAd: true, id: `ad-${index}` });
+        }
+        return acc;
+      }, []);
 
   return (
     <FlatList
       data={dataWithAds}
       keyExtractor={(item) => item.id}
       renderItem={({ item }) => {
-        if (item.isAd) {
+        if ('isAd' in item && item.isAd) {
           return <NativeAd />;
         }
+        const post = item as Post;
         return (
           <PostCard
-            post={item}
+            post={post}
             userId={userId}
             toggleReaction={toggleReaction}
             sharePost={sharePost}
@@ -79,7 +86,7 @@ const PostList: React.FC<PostListProps> = ({
             sharingPost={sharingPost}
             router={router}
             viewShotRef={(ref: any) => {
-              viewShotRefs[item.id] = ref;
+              viewShotRefs[post.id] = ref;
             }}
             disabled={previewMode && !isFollowingPreview}
             isDesktop={desktopMode}

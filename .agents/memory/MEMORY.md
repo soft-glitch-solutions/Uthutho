@@ -2,3 +2,4 @@
 - [Carpool ApplyModal type](carpool-apply-modal.md) — ApplyModal.onSubmit expects data param; carpool handler must accept optional `_data?` arg even if unused.
 - [Journey context fix](journey-context.md) — useJourney must only be instantiated once via JourneyContext; all consumers use useJourneyContext()
 - [Driver fetch pattern](driver-fetch.md) — always use .maybeSingle() for drivers table; .single() throws PGRST116 for non-drivers and causes crashes
+- [RevenueCat Test Store setup](revenuecat-test-store.md) — the connected RevenueCat API cannot create a Test Store; create it from the RevenueCat dashboard before sandbox purchase testing.

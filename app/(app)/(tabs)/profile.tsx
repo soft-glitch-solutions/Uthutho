@@ -50,6 +50,7 @@ import { BasicInfoTab } from '@/components/profile/BasicInfoTab';
 import { AchievementsTab } from '@/components/profile/AchievementsTab';
 import { DeleteConfirmationModal } from '@/components/profile/DeleteConfirmationModal';
 import { DriverStatsSummary } from '@/components/home/DriverStatsSummary';
+import { AdFreeBanner } from '@/components/profile/AdFreeBanner';
 
 // Types
 import { UserPost, LinkedAccount } from '@/types/profile';
@@ -708,6 +709,8 @@ export default function ProfileScreen() {
                 onShowDebug={() => setShowDebugPanel(true)}
               />
 
+              <AdFreeBanner />
+
               {profile?.role === 'driver' && profile?.id && (
                 <View style={{ marginBottom: 24 }}>
                   <DriverStatsSummary userId={profile.id} colors={colors} />
@@ -771,6 +774,8 @@ export default function ProfileScreen() {
               onOpenDrawer={() => (navigation as any).openDrawer()}
               onShowDebug={() => setShowDebugPanel(true)}
             />
+
+            <AdFreeBanner />
 
             {profile?.role === 'driver' && profile?.id && (
               <View style={{ paddingHorizontal: 24, marginBottom: 24 }}>
