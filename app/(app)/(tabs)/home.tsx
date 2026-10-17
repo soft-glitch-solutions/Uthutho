@@ -24,6 +24,7 @@ import { useJourneyContext } from '@/context/JourneyContext';
 import HeaderSection from '@/components/home/HeaderSection';
 import NearbySection from '@/components/home/NearbySection';
 import ServicesSection from '@/components/home/ServicesSection';
+import NativeAd from '@/components/feeds/NativeAd';
 import FavoritesSection from '@/components/home/FavoritesSection';
 import GamificationSection from '@/components/home/GamificationSection';
 import ScreenTransition from '@/components/ScreenTransition';
@@ -39,6 +40,7 @@ import { DriverStatsSummary } from '@/components/home/DriverStatsSummary';
 import { shouldShowTutorial } from '@/components/AppTutorial';
 import Shimmer from '@/components/home/skeletons/Shimmer';
 import CountryProgressCard from '@/components/home/CountryProgressCard';
+import { useSubscription } from '@/context/SubscriptionContext';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const isDesktop = SCREEN_WIDTH >= 1024;
@@ -306,6 +308,7 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { colors } = useTheme();
+  const { isAdFree } = useSubscription();
   const params = useLocalSearchParams();
   const [userLocation, setUserLocation] = useState<LocationCoords | null>(null);
   const hasCheckedForRating = useRef(false);
@@ -1486,6 +1489,7 @@ export default function HomeScreen() {
           <DriverStatsSummary userId={userId} colors={colors} />
         )}
 
+        {!isAdFree && <NativeAd />}
         <View ref={refs.servicesRef} collapsable={false} renderToHardwareTextureAndroid style={{ minHeight: 1 }}>
           <ServicesSection colors={colors} router={router} isUnsupportedRegion={isUnsupportedRegion} />
         </View>
