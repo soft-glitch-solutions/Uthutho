@@ -63,6 +63,7 @@
     "expo-web-browser": "~14.2.0",
     "lottie-react-native": "^7.3.4",
     "lucide-react-native": "^0.542.0",
+    "node-html-parser": "^9.0.5",
     "react": "19.0.0",
     "react-dom": "19.0.0",
     "react-native": "0.79.5",
@@ -86,6 +87,7 @@
     "react-native-view-shot": "^4.0.3",
     "react-native-web": "^0.20.0",
     "react-native-webview": "13.13.5",
+    "rss-parser": "^3.13.0",
     "typescript": "~5.8.3"
   },
   "devDependencies": {

@@ -33,6 +33,7 @@ import EmptyState from '@/components/feeds/EmptyState';
 import SkeletonLoader from '@/components/feeds/SkeletonLoader';
 import PostCard from '@/components/feeds/PostCard';
 import EmptyPosts from '@/components/feeds/EmptyPosts';
+import TransportNewsSection from '@/components/feeds/TransportNewsSection';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const isDesktop = SCREEN_WIDTH >= 1024;
@@ -782,6 +783,9 @@ export default function FeedsScreen() {
             isDesktop={false}
           />
         )}
+        {selectedCommunity?.id === 'all_communities' && !previewMode && (
+          <TransportNewsSection communities={allCommunities} postFilter={postFilter} />
+        )}
         {previewMode && !isFollowingPreview ? (
           <View style={styles.previewPostCreation}>
             <MessageSquare size={20} color="#555555" />
@@ -887,6 +891,9 @@ export default function FeedsScreen() {
                     setPostFilter={setPostFilter}
                     isDesktop={isDesktop}
                   />
+                )}
+                {selectedCommunity?.id === 'all_communities' && !previewMode && (
+                  <TransportNewsSection communities={allCommunities} postFilter={postFilter} />
                 )}
 
                 {/* Desktop post creation button */}
