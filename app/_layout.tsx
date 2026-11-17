@@ -2,8 +2,8 @@
 import React, { useEffect } from 'react';
 import { Stack, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useColorScheme, Platform } from 'react-native';
-import { ThemeProvider } from '../context/ThemeContext';
+import { Platform } from 'react-native';
+import { ThemeProvider, useTheme } from '../context/ThemeContext';
 import { SubscriptionProvider } from '../context/SubscriptionContext';
 import { WaitingProvider } from '../context/WaitingContext';
 import { LanguageProvider } from '../context/LanguageContext';
@@ -35,7 +35,6 @@ if (Platform.OS !== 'web') {
 const DEEP_LINK_SCHEME = 'uthutho';
 
 export default function RootLayout() {
-  const colorScheme = useColorScheme();
   const router = useRouter();
 
   // Deep link handling for OAuth and password reset
@@ -168,31 +167,40 @@ export default function RootLayout() {
 
   return (
     <ThemeProvider>
-      <SubscriptionProvider>
-        <WaitingProvider>
-          <LanguageProvider>
-            <NetworkGate>
-              <WebInstallBanner />
-              <Stack
-                screenOptions={{
-                  headerShown: false,
-                  animation: 'fade',
-                  gestureEnabled: true,
-                  contentStyle: { backgroundColor: '#000' },
-                }}
-              >
-                <Stack.Screen name="index" options={{ gestureEnabled: false }} />
-                <Stack.Screen name="onboarding" options={{ gestureEnabled: false }} />
-                <Stack.Screen name="confirmation" options={{ gestureEnabled: false }} />
-                <Stack.Screen name="auth" options={{ gestureEnabled: false }} />
-                <Stack.Screen name="reset-password" options={{ gestureEnabled: false }} />
-                <Stack.Screen name="auth/callback" options={{ gestureEnabled: false }} />
-                <Stack.Screen name="(app)" options={{ gestureEnabled: false }} />
-              </Stack>
-            </NetworkGate>
-          </LanguageProvider>
-        </WaitingProvider>
-      </SubscriptionProvider>
+      <RootLayoutContent />
     </ThemeProvider>
+  );
+}
+
+function RootLayoutContent() {
+  const { colors, isDark } = useTheme();
+
+  return (
+    <SubscriptionProvider>
+      <WaitingProvider>
+        <LanguageProvider>
+          <NetworkGate>
+            <WebInstallBanner />
+            <StatusBar style={isDark ? 'light' : 'dark'} />
+            <Stack
+              screenOptions={{
+                headerShown: false,
+                animation: 'fade',
+                gestureEnabled: true,
+                contentStyle: { backgroundColor: colors.background },
+              }}
+            >
+              <Stack.Screen name="index" options={{ gestureEnabled: false }} />
+              <Stack.Screen name="onboarding" options={{ gestureEnabled: false }} />
+              <Stack.Screen name="confirmation" options={{ gestureEnabled: false }} />
+              <Stack.Screen name="auth" options={{ gestureEnabled: false }} />
+              <Stack.Screen name="reset-password" options={{ gestureEnabled: false }} />
+              <Stack.Screen name="auth/callback" options={{ gestureEnabled: false }} />
+              <Stack.Screen name="(app)" options={{ gestureEnabled: false }} />
+            </Stack>
+          </NetworkGate>
+        </LanguageProvider>
+      </WaitingProvider>
+    </SubscriptionProvider>
   );
 }
