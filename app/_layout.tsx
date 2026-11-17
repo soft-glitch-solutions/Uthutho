@@ -3,6 +3,7 @@ import React, { useEffect } from 'react';
 import { Stack, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { Platform } from 'react-native';
+import * as SystemUI from 'expo-system-ui';
 import { ThemeProvider, useTheme } from '../context/ThemeContext';
 import { SubscriptionProvider } from '../context/SubscriptionContext';
 import { WaitingProvider } from '../context/WaitingContext';
@@ -174,6 +175,14 @@ export default function RootLayout() {
 
 function RootLayoutContent() {
   const { colors, isDark } = useTheme();
+
+  useEffect(() => {
+    if (Platform.OS !== 'web') {
+      SystemUI.setBackgroundColorAsync(colors.background).catch((error) => {
+        console.warn('Could not update the system background color:', error);
+      });
+    }
+  }, [colors.background]);
 
   return (
     <SubscriptionProvider>

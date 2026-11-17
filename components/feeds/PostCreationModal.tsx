@@ -16,6 +16,7 @@ import {
   Dimensions,
 } from 'react-native';
 import { X, Send } from 'lucide-react-native';
+import { useTheme } from '@/context/ThemeContext';
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -42,6 +43,7 @@ const PostCreationModal: React.FC<PostCreationModalProps> = ({
   selectedCommunity,
   maxLength = 500,
 }) => {
+  const { colors } = useTheme();
   const slideAnim = useRef(new Animated.Value(SCREEN_HEIGHT)).current;
   const backdropAnim = useRef(new Animated.Value(0)).current;
   const [uploading, setUploading] = useState(false);
@@ -121,7 +123,7 @@ const PostCreationModal: React.FC<PostCreationModalProps> = ({
         <Animated.View
           style={[
             styles.sheet,
-            { transform: [{ translateY: slideAnim }] },
+            { transform: [{ translateY: slideAnim }], backgroundColor: colors.card, borderColor: colors.border },
           ]}
         >
           {/* Handle bar */}
@@ -130,27 +132,27 @@ const PostCreationModal: React.FC<PostCreationModalProps> = ({
           {/* Header */}
           <View style={styles.modalHeader}>
             <View>
-              <Text style={styles.modalTitle}>New Post</Text>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>New Post</Text>
               {selectedCommunity && (
-                <Text style={styles.modalSubtitle}>
+                <Text style={[styles.modalSubtitle, { color: colors.mutedText }]}>
                   in{' '}
                   <Text style={styles.communityName}>{selectedCommunity.name}</Text>
                 </Text>
               )}
             </View>
             <TouchableOpacity style={styles.closeButton} onPress={handleClose}>
-              <X size={20} color="#888888" />
+              <X size={20} color={colors.mutedText} />
             </TouchableOpacity>
           </View>
 
           {/* Divider */}
-          <View style={styles.divider} />
+          <View style={[styles.divider, { backgroundColor: colors.border }]} />
 
           {/* Text Input */}
           <TextInput
-            style={[styles.input, isOverLimit && styles.inputError]}
+            style={[styles.input, { backgroundColor: colors.inputBackground, borderColor: colors.border, color: colors.text }, isOverLimit && styles.inputError]}
             placeholder="What's happening in the community?"
-            placeholderTextColor="#555555"
+            placeholderTextColor={colors.placeholder}
             value={newPost}
             onChangeText={setNewPost}
             multiline
@@ -165,6 +167,7 @@ const PostCreationModal: React.FC<PostCreationModalProps> = ({
             <Text
               style={[
                 styles.charCount,
+                { color: colors.mutedText },
                 isNearLimit && styles.charCountWarning,
                 isOverLimit && styles.charCountError,
               ]}

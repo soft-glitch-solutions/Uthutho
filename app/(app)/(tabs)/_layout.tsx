@@ -541,7 +541,7 @@ export default function EnhancedTabLayout() {
   };
 
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
       <Tabs
         tabBar={(props) =>
           isDesktop ?

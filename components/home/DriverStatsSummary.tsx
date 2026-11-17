@@ -96,7 +96,7 @@ export const DriverStatsSummary: React.FC<DriverStatsSummaryProps> = ({ userId, 
 
   if (loading) {
     return (
-      <View style={[styles.container, { backgroundColor: '#111', borderColor: '#222' }]}>
+      <View style={[styles.container, { backgroundColor: colors.card, borderColor: colors.border }]}>
         <ActivityIndicator size="small" color="#1ea2b1" />
       </View>
     );
@@ -104,13 +104,13 @@ export const DriverStatsSummary: React.FC<DriverStatsSummaryProps> = ({ userId, 
 
   return (
     <TouchableOpacity 
-      style={[styles.container, { backgroundColor: '#111', borderColor: '#222' }]}
+      style={[styles.container, { backgroundColor: colors.card, borderColor: colors.border }]}
       onPress={() => router.push('/driver-dashboard')}
     >
       <View style={styles.header}>
         <View>
           <Text style={styles.readyText}>DRIVER OVERVIEW</Text>
-          <Text style={styles.headingText}>Fleet Performance</Text>
+          <Text style={[styles.headingText, { color: colors.text }]}>Fleet Performance</Text>
         </View>
         <ChevronRight size={20} color="#444" />
       </View>
@@ -120,24 +120,24 @@ export const DriverStatsSummary: React.FC<DriverStatsSummaryProps> = ({ userId, 
           <View style={[styles.iconBox, { backgroundColor: 'rgba(30, 162, 177, 0.1)' }]}>
             <Car size={16} color="#1ea2b1" />
           </View>
-          <Text style={styles.statValue}>{stats.servicesCount}</Text>
-          <Text style={styles.statLabel}>Services</Text>
+          <Text style={[styles.statValue, { color: colors.text }]}>{stats.servicesCount}</Text>
+          <Text style={[styles.statLabel, { color: colors.mutedText }]}>Services</Text>
         </View>
 
         <View style={styles.statItem}>
           <View style={[styles.iconBox, { backgroundColor: 'rgba(16, 185, 129, 0.1)' }]}>
             <Users size={16} color="#10b981" />
           </View>
-          <Text style={styles.statValue}>{stats.ridersCount}</Text>
-          <Text style={styles.statLabel}>Riders</Text>
+          <Text style={[styles.statValue, { color: colors.text }]}>{stats.ridersCount}</Text>
+          <Text style={[styles.statLabel, { color: colors.mutedText }]}>Riders</Text>
         </View>
 
         <View style={styles.statItem}>
           <View style={[styles.iconBox, { backgroundColor: 'rgba(245, 158, 11, 0.1)' }]}>
             <Clock size={16} color="#f59e0b" />
           </View>
-          <Text style={styles.statValue}>{stats.pendingRequests}</Text>
-          <Text style={styles.statLabel}>Pending</Text>
+          <Text style={[styles.statValue, { color: colors.text }]}>{stats.pendingRequests}</Text>
+          <Text style={[styles.statLabel, { color: colors.mutedText }]}>Pending</Text>
         </View>
       </View>
     </TouchableOpacity>

@@ -10,6 +10,7 @@ import {
 import { ExternalLink, MapPin, RefreshCw } from "lucide-react-native";
 import * as Location from "expo-location";
 import { supabase } from "@/lib/supabase";
+import { useTheme } from "@/context/ThemeContext";
 
 type FeedCommunity = {
   id: string;
@@ -97,6 +98,7 @@ function NativeLocationButton({
   communities: FeedCommunity[];
   onArea: (area: string | null, message?: string) => void;
 }) {
+  const { colors } = useTheme();
   const [permission, requestPermission] = Location.useForegroundPermissions();
   const [busy, setBusy] = useState(false);
 
@@ -160,10 +162,10 @@ function NativeLocationButton({
       accessibilityRole="button"
       onPress={settingsRequired ? handleSettings : handlePress}
       disabled={busy}
-      style={styles.areaButton}
+      style={[styles.areaButton, { backgroundColor: colors.surface, borderColor: colors.border }]}
     >
       <MapPin size={14} color="#1ea2b1" />
-      <Text style={styles.areaButtonText}>
+      <Text style={[styles.areaButtonText, { color: colors.textSecondary }]}>
         {busy ? "Finding nearby area…" : settingsRequired ? "Open location settings" : "Use my area"}
       </Text>
     </Pressable>
@@ -177,6 +179,7 @@ function WebLocationButton({
   communities: FeedCommunity[];
   onArea: (area: string | null, message?: string) => void;
 }) {
+  const { colors } = useTheme();
   const [busy, setBusy] = useState(false);
 
   const handlePress = () => {
@@ -207,10 +210,10 @@ function WebLocationButton({
       accessibilityRole="button"
       onPress={handlePress}
       disabled={busy}
-      style={styles.areaButton}
+      style={[styles.areaButton, { backgroundColor: colors.surface, borderColor: colors.border }]}
     >
       <MapPin size={14} color="#1ea2b1" />
-      <Text style={styles.areaButtonText}>{busy ? "Finding nearby area…" : "Use my area"}</Text>
+      <Text style={[styles.areaButtonText, { color: colors.textSecondary }]}>{busy ? "Finding nearby area…" : "Use my area"}</Text>
     </Pressable>
   );
 }
@@ -219,6 +222,7 @@ export default function TransportNewsSection({
   communities,
   postFilter,
 }: TransportNewsSectionProps) {
+  const { colors } = useTheme();
   const [items, setItems] = useState<TransportNewsItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -286,8 +290,8 @@ export default function TransportNewsSection({
     <View style={styles.section}>
       <View style={styles.sectionHeader}>
         <View style={styles.headingGroup}>
-          <Text style={styles.sectionTitle}>Transport updates</Text>
-          <Text style={styles.sectionSubtitle}>
+          <Text style={[styles.sectionTitle, { color: colors.text }]}>Transport updates</Text>
+          <Text style={[styles.sectionSubtitle, { color: colors.mutedText }]}>
             {nearbyArea ? `Near ${nearbyArea}` : "Western Cape"}
           </Text>
         </View>
@@ -302,19 +306,19 @@ export default function TransportNewsSection({
             accessibilityLabel="Refresh transport updates"
             onPress={refresh}
             disabled={refreshing}
-            style={styles.refreshButton}
+            style={[styles.refreshButton, { borderColor: colors.border }]}
           >
             <RefreshCw size={15} color={refreshing ? "#666" : "#1ea2b1"} />
           </Pressable>
         </View>
       </View>
 
-      {areaMessage ? <Text style={styles.helperText}>{areaMessage}</Text> : null}
-      {loading ? <Text style={styles.helperText}>Loading saved updates…</Text> : null}
+      {areaMessage ? <Text style={[styles.helperText, { color: colors.textSecondary }]}>{areaMessage}</Text> : null}
+      {loading ? <Text style={[styles.helperText, { color: colors.textSecondary }]}>Loading saved updates…</Text> : null}
       {loadError ? (
-        <Text style={styles.errorText}>{loadError}</Text>
+        <Text style={[styles.errorText, { color: colors.danger }]}>{loadError}</Text>
       ) : !loading && visibleItems.length === 0 ? (
-        <Text style={styles.helperText}>
+        <Text style={[styles.helperText, { color: colors.textSecondary }]}>
           No saved updates for this area yet. Updates are collected periodically.
         </Text>
       ) : (
@@ -324,7 +328,7 @@ export default function TransportNewsSection({
             accessibilityRole="link"
             accessibilityLabel={`Open source: ${item.source_name}`}
             onPress={() => void openSource(item.item_url)}
-            style={styles.newsCard}
+            style={[styles.newsCard, { backgroundColor: colors.card, borderColor: colors.border }]}
           >
             <View style={styles.newsHeader}>
               <View style={styles.publisherGroup}>
@@ -335,17 +339,17 @@ export default function TransportNewsSection({
                   {item.source_name}
                 </Text>
               </View>
-              <Text style={styles.newsTime}>
+              <Text style={[styles.newsTime, { color: colors.mutedText }]}>
                 {timeLabel(item.published_at, item.created_at)}
               </Text>
             </View>
-            <Text style={styles.areaLabel}>
+            <Text style={[styles.areaLabel, { color: colors.mutedText }]}>
               {item.area_name || "Western Cape"}
               {item.operator_name ? ` · ${item.operator_name}` : ""}
             </Text>
-            {item.headline ? <Text style={styles.headline}>{item.headline}</Text> : null}
+            {item.headline ? <Text style={[styles.headline, { color: colors.text }]}>{item.headline}</Text> : null}
             {item.content && item.content !== item.headline ? (
-              <Text style={styles.newsContent} numberOfLines={5}>
+              <Text style={[styles.newsContent, { color: colors.textSecondary }]} numberOfLines={5}>
                 {item.content}
               </Text>
             ) : null}

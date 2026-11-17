@@ -11,19 +11,25 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
+export interface ThemeColors {
+  primary: string;
+  background: string;
+  text: string;
+  textSecondary: string;
+  card: string;
+  border: string;
+  mutedText: string;
+  placeholder: string;
+  inputBackground: string;
+  surface: string;
+  danger: string;
+}
+
 interface ThemeContextType {
   themeMode: ThemeMode;
   setThemeMode: (mode: ThemeMode) => void;
   isDark: boolean;
-  colors: {
-    primary: string;
-    background: string;
-    text: string;
-    card: string;
-    border: string;
-    mutedText: string;
-    surface: string;
-  };
+  colors: ThemeColors;
 }
 
 const THEME_MODE_KEY = '@uthutho_theme_mode';
@@ -87,19 +93,27 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
             primary: '#1ea2b1',
             background: '#000000',
             text: '#ffffff',
+            textSecondary: '#c3c3c3',
             card: '#1c1c1c',
             border: '#333333',
             mutedText: '#8a8a8a',
+            placeholder: '#777777',
+            inputBackground: '#151515',
             surface: '#111111',
+            danger: '#ef4444',
           }
         : {
             primary: '#1ea2b1',
             background: '#f5f8f9',
             text: '#172124',
+            textSecondary: '#526469',
             card: '#ffffff',
             border: '#dce5e7',
             mutedText: '#667579',
+            placeholder: '#829398',
+            inputBackground: '#ffffff',
             surface: '#edf3f4',
+            danger: '#cf3036',
           },
     [isDark],
   );

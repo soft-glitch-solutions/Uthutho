@@ -7,6 +7,7 @@ import {
   Dimensions,
 } from 'react-native';
 import { SkeletonLoaderProps } from '@/types';
+import { useTheme } from '@/context/ThemeContext';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const isDesktop = SCREEN_WIDTH >= 1024;
@@ -17,6 +18,7 @@ const SkeletonItem: React.FC<{
   style?: any;
   isDesktop?: boolean;
 }> = ({ width, height, style = {}, isDesktop: propIsDesktop = false }) => {
+  const { colors } = useTheme();
   const desktopMode = isDesktop || propIsDesktop;
   const shimmerValue = useRef(new Animated.Value(0)).current;
 
@@ -45,7 +47,7 @@ const SkeletonItem: React.FC<{
   });
 
   return (
-    <View style={[styles.skeletonItem, { width, height }, desktopMode && styles.skeletonItemDesktop, style]}>
+    <View style={[styles.skeletonItem, { width, height, backgroundColor: colors.surface }, desktopMode && styles.skeletonItemDesktop, style]}>
       <Animated.View
         style={[
           styles.shimmer,
@@ -63,6 +65,7 @@ const SkeletonLoader: React.FC<SkeletonLoaderProps & { isDesktop?: boolean }> = 
   count = 3,
   isDesktop: propIsDesktop = false
 }) => {
+  const { colors } = useTheme();
   const desktopMode = isDesktop || propIsDesktop;
 
   if (type === 'communities') {
@@ -70,15 +73,15 @@ const SkeletonLoader: React.FC<SkeletonLoaderProps & { isDesktop?: boolean }> = 
   }
 
   return (
-    <View style={[styles.container, desktopMode && styles.containerDesktop]}>
+    <View style={[styles.container, desktopMode && styles.containerDesktop, { backgroundColor: colors.background }]}>
       {desktopMode ? (
         // Desktop layout
         <View style={styles.desktopLayout}>
           {/* Left sidebar */}
-          <View style={styles.desktopSidebar}>
+          <View style={[styles.desktopSidebar, { backgroundColor: colors.background, borderRightColor: colors.border }]}>
             <SkeletonItem width="100%" height={20} style={{ marginBottom: 16 }} />
             {[1, 2, 3, 4].map((i) => (
-              <View key={i} style={styles.desktopCommunityItemSkeleton}>
+              <View key={i} style={[styles.desktopCommunityItemSkeleton, { backgroundColor: colors.card, borderColor: colors.border }]}>
                 <View style={styles.desktopCommunityInfoSkeleton}>
                   <SkeletonItem width={24} height={24} style={{ borderRadius: 12, marginRight: 10 }} />
                   <View style={{ flex: 1 }}>
@@ -91,7 +94,7 @@ const SkeletonLoader: React.FC<SkeletonLoaderProps & { isDesktop?: boolean }> = 
           </View>
 
           {/* Main feed */}
-          <View style={styles.desktopMain}>
+          <View style={[styles.desktopMain, { backgroundColor: colors.background }]}>
             {/* Header */}
             <View style={styles.headerDesktop}>
               <SkeletonItem width={150} height={24} />
@@ -112,7 +115,7 @@ const SkeletonLoader: React.FC<SkeletonLoaderProps & { isDesktop?: boolean }> = 
             </View>
 
             {/* Post input */}
-            <View style={styles.postCreationContainerDesktop}>
+            <View style={[styles.postCreationContainerDesktop, { backgroundColor: colors.card, borderColor: colors.border }]}>
               <SkeletonItem width="100%" height={80} style={{ marginBottom: 8 }} />
               <SkeletonItem width={70} height={30} style={{ alignSelf: 'flex-end' }} />
             </View>
@@ -120,7 +123,7 @@ const SkeletonLoader: React.FC<SkeletonLoaderProps & { isDesktop?: boolean }> = 
             {/* Posts - 2 columns on desktop */}
             <View style={styles.postsGridDesktop}>
               {Array.from({ length: Math.ceil(count / 2) * 2 }).map((_, index) => (
-                <View key={index} style={styles.postCardDesktop}>
+                <View key={index} style={[styles.postCardDesktop, { backgroundColor: colors.card, borderColor: colors.border }]}>
                   <View style={styles.postHeader}>
                     <View style={styles.userInfoSkeleton}>
                       <SkeletonItem width={36} height={36} style={styles.skeletonCircleDesktop} />
@@ -205,10 +208,11 @@ const SkeletonLoader: React.FC<SkeletonLoaderProps & { isDesktop?: boolean }> = 
 };
 
 const CommunitiesSkeleton: React.FC<{ isDesktop?: boolean }> = ({ isDesktop: propIsDesktop = false }) => {
+  const { colors } = useTheme();
   const desktopMode = isDesktop || propIsDesktop;
   
   return (
-    <View style={[styles.container, desktopMode && styles.containerDesktop]}>
+    <View style={[styles.container, desktopMode && styles.containerDesktop, { backgroundColor: colors.background }]}>
       {/* Header Skeleton */}
       <View style={[styles.header, desktopMode && styles.headerDesktop]}>
         <SkeletonItem width={150} height={24} />
@@ -229,7 +233,7 @@ const CommunitiesSkeleton: React.FC<{ isDesktop?: boolean }> = ({ isDesktop: pro
           // Desktop grid layout
           <View style={styles.communitiesGridDesktop}>
             {[1, 2, 3, 4, 5, 6].map((item) => (
-              <View key={item} style={styles.communityItemSkeletonDesktop}>
+              <View key={item} style={[styles.communityItemSkeletonDesktop, { backgroundColor: colors.card, borderColor: colors.border }]}>
                 <View style={styles.communityInfoSkeleton}>
                   <SkeletonItem width={140} height={18} style={{ marginBottom: 6 }} />
                   <SkeletonItem width={100} height={14} />
@@ -242,7 +246,7 @@ const CommunitiesSkeleton: React.FC<{ isDesktop?: boolean }> = ({ isDesktop: pro
           // Mobile list layout
           <>
             {[1, 2, 3, 4, 5].map((item) => (
-              <View key={item} style={styles.communityItemSkeleton}>
+              <View key={item} style={[styles.communityItemSkeleton, { backgroundColor: colors.card, borderColor: colors.border }]}>
                 <View style={styles.communityInfoSkeleton}>
                   <SkeletonItem width={180} height={20} style={{ marginBottom: 8 }} />
                   <SkeletonItem width={120} height={16} />

@@ -157,17 +157,17 @@ const HeaderSection = ({
         {getGreeting()}{nameString}
       </Text>
 
-      <Text style={[styles.headingText, { color: '#fed43f' }]}>
+      <Text style={[styles.headingText, { color: colors.primary }]}>
         Where are we heading?
       </Text>
 
       <Pressable
         ref={searchBarRef}
-        style={[styles.searchBar, { backgroundColor: colors.card || '#1A1D1E' }]}
+        style={[styles.searchBar, { backgroundColor: colors.card, borderColor: colors.border }]}
         onPress={handlePress}
       >
-        <Search size={22} color="#888888" />
-        <Text style={styles.searchPlaceholder}>Search destinations, stations</Text>
+        <Search size={22} color={colors.mutedText} />
+        <Text style={[styles.searchPlaceholder, { color: colors.placeholder }]}>Search destinations, stations</Text>
       </Pressable>
     </View>
   );

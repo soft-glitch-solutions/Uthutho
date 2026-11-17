@@ -2,6 +2,7 @@
 import React from 'react';
 import { FlatList, Pressable, View, Text, StyleSheet, Dimensions, ScrollView } from 'react-native';
 import { Community } from '@/types/feeds';
+import { useTheme } from '@/context/ThemeContext';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const isDesktop = SCREEN_WIDTH >= 1024;
@@ -21,6 +22,7 @@ const CommunityTabs: React.FC<CommunityTabsProps> = ({
   followerCounts,
   isDesktop: propIsDesktop = false,
 }) => {
+  const { colors } = useTheme();
   const desktopMode = isDesktop || propIsDesktop;
 
   const renderCommunityTab = ({ item }: { item: Community }) => {
@@ -35,14 +37,16 @@ const CommunityTabs: React.FC<CommunityTabsProps> = ({
           styles.communityTab, 
           desktopMode && styles.communityTabDesktop,
           selected && styles.selectedTab,
-          selected && desktopMode && styles.selectedTabDesktop
+          selected && desktopMode && styles.selectedTabDesktop,
+          { backgroundColor: selected ? colors.primary : colors.surface, borderColor: selected ? colors.primary : colors.border }
         ]}
       >
         <View style={[styles.communityTabContent, desktopMode && styles.communityTabContentDesktop]}>
           <Text style={[
             styles.communityTabText, 
             desktopMode && styles.communityTabTextDesktop,
-            selected && styles.selectedTabText
+            selected && styles.selectedTabText,
+            { color: selected ? '#ffffff' : colors.text }
           ]} numberOfLines={1}>
             {item.name}
           </Text>
@@ -63,8 +67,8 @@ const CommunityTabs: React.FC<CommunityTabsProps> = ({
   if (desktopMode) {
     // Desktop view - vertical list
     return (
-      <View style={[styles.tabsWrapper, styles.tabsWrapperDesktop]}>
-        <Text style={styles.communitiesTitle}>Your Communities</Text>
+      <View style={[styles.tabsWrapper, styles.tabsWrapperDesktop, { backgroundColor: colors.background, borderBottomColor: colors.border }]}>
+        <Text style={[styles.communitiesTitle, { color: colors.text }]}>Your Communities</Text>
         <ScrollView 
           showsVerticalScrollIndicator={false}
           style={styles.communitiesScroll}
@@ -80,19 +84,22 @@ const CommunityTabs: React.FC<CommunityTabsProps> = ({
                 onPress={() => setSelectedCommunity(item)}
                 style={[
                   styles.desktopCommunityItem,
-                  selected && styles.desktopCommunityItemSelected
+                  selected && styles.desktopCommunityItemSelected,
+                  { backgroundColor: selected ? colors.primary : colors.surface, borderColor: selected ? colors.primary : colors.border }
                 ]}
               >
                 <View style={styles.desktopCommunityInfo}>
                   <Text style={[
                     styles.desktopCommunityName,
-                    selected && styles.desktopCommunityNameSelected
+                    selected && styles.desktopCommunityNameSelected,
+                    { color: selected ? '#ffffff' : colors.text }
                   ]}>
                     {item.name}
                   </Text>
                   <Text style={[
                     styles.desktopCommunityType,
-                    selected && styles.desktopCommunityTypeSelected
+                    selected && styles.desktopCommunityTypeSelected,
+                    { color: selected ? '#ffffff' : colors.mutedText }
                   ]}>
                     {item.type === 'hub' ? 'Hub' : 'Stop'}
                   </Text>
@@ -123,7 +130,7 @@ const CommunityTabs: React.FC<CommunityTabsProps> = ({
 
   // Mobile view - horizontal tabs
   return (
-    <View style={styles.tabsWrapper}>
+      <View style={[styles.tabsWrapper, { backgroundColor: colors.background, borderBottomColor: colors.border }]}>
       <FlatList
         horizontal
         showsHorizontalScrollIndicator={false}

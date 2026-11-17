@@ -44,7 +44,7 @@ export interface Stop {
 const ITEMS_PER_PAGE = 20;
 
 export default function RoutesScreen() {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const [activeTab, setActiveTab] = useState<TabType>('planner');
 
   // Shared state for all tabs
@@ -279,10 +279,10 @@ export default function RoutesScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <StatusBar style="light" />
+      <StatusBar style={isDark ? 'light' : 'dark'} />
 
       {/* Global Branding Header */}
-      <View style={styles.topBrandingWrapper}>
+      <View style={[styles.topBrandingWrapper, { backgroundColor: colors.background }]}>
         <View style={styles.topRow}>
           <View style={styles.leftBranding}>
             <Pressable onPress={() => (navigation as any).openDrawer()} style={styles.menuBtn}>
@@ -290,10 +290,10 @@ export default function RoutesScreen() {
             </Pressable>
             <View style={styles.logoContainer}>
               <View style={styles.logoTextRow}>
-                <Text style={styles.logoText}>Uthutho</Text>
+                <Text style={[styles.logoText, { color: colors.text }]}>Uthutho</Text>
                 <Text style={[styles.logoDot, { color: colors.primary }]}>.</Text>
               </View>
-              <Text style={styles.moveSmarter}>MOVE SMARTER</Text>
+              <Text style={[styles.moveSmarter, { color: colors.mutedText }]}>MOVE SMARTER</Text>
             </View>
           </View>
           <View style={styles.rightBranding}>
@@ -304,7 +304,7 @@ export default function RoutesScreen() {
 
       {/* Routes Specific Header */}
       <View style={styles.routesHeader}>
-        <Text style={styles.sectionTitle}>Transport</Text>
+        <Text style={[styles.sectionTitle, { color: colors.text }]}>Transport</Text>
       </View>
 
       <View style={[styles.innerContainer, isDesktop && styles.innerContainerDesktop]}>

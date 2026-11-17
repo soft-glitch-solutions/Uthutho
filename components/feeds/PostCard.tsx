@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { Flame, MessageCircle, Download, Share } from 'lucide-react-native';
 import ViewShot from 'react-native-view-shot';
+import { useTheme } from '@/context/ThemeContext';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const isDesktop = SCREEN_WIDTH >= 1024;
@@ -65,6 +66,7 @@ interface PostCardProps {
 }
 
 const PostCard = forwardRef<View, PostCardProps>((props, ref) => {
+  const { colors } = useTheme();
   const {
     post,
     userId,
@@ -133,32 +135,32 @@ const PostCard = forwardRef<View, PostCardProps>((props, ref) => {
         android_ripple={{ color: '#0f0f0f' }}
         disabled={disabled}
       >
-        <View style={[styles.postCard, desktopMode && styles.postCardDesktop]}>
+        <View style={[styles.postCard, desktopMode && styles.postCardDesktop, { backgroundColor: colors.card, borderColor: colors.border }]}>
           <View style={[styles.postHeader, desktopMode && styles.postHeaderDesktop]}>
             <Pressable 
               onPress={handleUserPress}
               style={styles.userInfoContainer}
               disabled={disabled}
             >
-              <View style={[styles.profilePicture, desktopMode && styles.profilePictureDesktop]}>
+              <View style={[styles.profilePicture, desktopMode && styles.profilePictureDesktop, { backgroundColor: colors.surface }]}>
                 <Image
                   source={{ uri: post.profiles.avatar_url || 'https://via.placeholder.com/40x40/333333/ffffff?text=U' }}
                   style={[styles.profileImage, desktopMode && styles.profileImageDesktop]}
                 />
               </View>
               <View style={desktopMode && styles.userInfoDesktop}>
-                <Text style={[styles.userName, desktopMode && styles.userNameDesktop]}>
+                <Text style={[styles.userName, desktopMode && styles.userNameDesktop, { color: colors.primary }]}>
                   {post.profiles.first_name} {post.profiles.last_name}
                 </Text>
-                <Text style={[styles.userTitle, desktopMode && styles.userTitleDesktop]}>{post.profiles.selected_title}</Text>
+                <Text style={[styles.userTitle, desktopMode && styles.userTitleDesktop, { color: colors.mutedText }]}>{post.profiles.selected_title}</Text>
               </View>
             </Pressable>
-            <Text style={[styles.postTime, desktopMode && styles.postTimeDesktop]}>{formatTimeAgo(post.created_at)}</Text>
+            <Text style={[styles.postTime, desktopMode && styles.postTimeDesktop, { color: colors.mutedText }]}>{formatTimeAgo(post.created_at)}</Text>
           </View>
 
-          <Text style={[styles.postContent, desktopMode && styles.postContentDesktop]}>{post.content}</Text>
+          <Text style={[styles.postContent, desktopMode && styles.postContentDesktop, { color: colors.text }]}>{post.content}</Text>
 
-          <View style={[styles.postActions, desktopMode && styles.postActionsDesktop]}>
+          <View style={[styles.postActions, desktopMode && styles.postActionsDesktop, { borderTopColor: colors.border }]}>
             <TouchableOpacity
               style={[styles.actionItem, desktopMode && styles.actionItemDesktop, disabled && styles.disabledAction]}
               onPress={() => handleReaction('fire')}
@@ -184,8 +186,8 @@ const PostCard = forwardRef<View, PostCardProps>((props, ref) => {
               onPress={handlePostPress}
               disabled={disabled}
             >
-              <MessageCircle size={desktopMode ? 16 : 18} color="#666" />
-              <Text style={[styles.actionCount, desktopMode && styles.actionCountDesktop, disabled && styles.disabledText]}>
+              <MessageCircle size={desktopMode ? 16 : 18} color={colors.mutedText} />
+              <Text style={[styles.actionCount, desktopMode && styles.actionCountDesktop, { color: colors.mutedText }, disabled && styles.disabledText]}>
                 {post.post_comments.length}
               </Text>
             </TouchableOpacity>
@@ -197,7 +199,7 @@ const PostCard = forwardRef<View, PostCardProps>((props, ref) => {
                 onPress={handleDownload}
                 disabled={disabled || sharingPost}
               >
-                <Download size={desktopMode ? 16 : 18} color="#666" />
+                <Download size={desktopMode ? 16 : 18} color={colors.mutedText} />
               </TouchableOpacity>
             )}
             
@@ -206,16 +208,16 @@ const PostCard = forwardRef<View, PostCardProps>((props, ref) => {
               onPress={handleShare}
               disabled={disabled || sharingPost}
             >
-              <Share size={desktopMode ? 16 : 18} color="#666" />
+              <Share size={desktopMode ? 16 : 18} color={colors.mutedText} />
             </TouchableOpacity>
           </View>
 
           {latestComment && (
-            <View style={[styles.latestComment, desktopMode && styles.latestCommentDesktop]}>
+            <View style={[styles.latestComment, desktopMode && styles.latestCommentDesktop, { borderTopColor: colors.border }]}>
               <Text style={[styles.commentAuthor, desktopMode && styles.commentAuthorDesktop]}>
                 {latestComment.profiles.first_name}: 
               </Text>
-              <Text style={[styles.commentText, desktopMode && styles.commentTextDesktop, disabled && styles.disabledText]} numberOfLines={1}>
+              <Text style={[styles.commentText, desktopMode && styles.commentTextDesktop, { color: colors.textSecondary }, disabled && styles.disabledText]} numberOfLines={1}>
                 {latestComment.content}
               </Text>
             </View>

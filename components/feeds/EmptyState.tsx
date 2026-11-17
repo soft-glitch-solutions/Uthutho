@@ -9,6 +9,7 @@ import {
 import { Plus } from 'lucide-react-native';
 import { EmptyStateProps } from '@/types';
 import Header from './Header';
+import { useTheme } from '@/context/ThemeContext';
 
 const EmptyState: React.FC<EmptyStateProps> = ({
   unreadNotifications,
@@ -18,10 +19,11 @@ const EmptyState: React.FC<EmptyStateProps> = ({
   buttonText = "Add Community",
   onButtonPress,
 }) => {
+  const { colors } = useTheme();
   const handleButtonPress = onButtonPress || (() => router.push('/favorites'));
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
       <Header 
         unreadNotifications={unreadNotifications} 
         router={router} 
@@ -29,8 +31,8 @@ const EmptyState: React.FC<EmptyStateProps> = ({
       
       <View style={styles.emptyState}>
         
-        <Text style={styles.emptyTitle}>{title}</Text>
-        <Text style={styles.emptySubtitle}>{subtitle}</Text>
+        <Text style={[styles.emptyTitle, { color: colors.text }]}>{title}</Text>
+        <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>{subtitle}</Text>
         
         <TouchableOpacity 
           style={styles.addButton} 
@@ -40,11 +42,11 @@ const EmptyState: React.FC<EmptyStateProps> = ({
           <Text style={styles.addButtonText}>{buttonText}</Text>
         </TouchableOpacity>
         
-        <View style={styles.tipsContainer}>
+        <View style={[styles.tipsContainer, { backgroundColor: colors.card, borderColor: colors.border }]}>
           <Text style={styles.tipsTitle}>Tips:</Text>
-          <Text style={styles.tip}>• Follow hubs and stops you frequently visit</Text>
-          <Text style={styles.tip}>• Get updates from your favorite locations</Text>
-          <Text style={styles.tip}>• Connect with other commuters in your area</Text>
+          <Text style={[styles.tip, { color: colors.textSecondary }]}>• Follow hubs and stops you frequently visit</Text>
+          <Text style={[styles.tip, { color: colors.textSecondary }]}>• Get updates from your favorite locations</Text>
+          <Text style={[styles.tip, { color: colors.textSecondary }]}>• Connect with other commuters in your area</Text>
         </View>
       </View>
     </View>

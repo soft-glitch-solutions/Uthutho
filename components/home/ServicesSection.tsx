@@ -24,13 +24,13 @@ const ServicesSection: React.FC<ServicesSectionProps> = ({ colors, router, isUns
 
   return (
     <View style={styles.container}>
-      <Text style={[styles.sectionTitle, { color: '#FFF' }]}>
+      <Text style={[styles.sectionTitle, { color: colors.text }]}>
         Services
       </Text>
 
       <View style={styles.servicesGrid}>
         <TouchableOpacity
-          style={styles.cardContainer}
+          style={[styles.cardContainer, { backgroundColor: colors.card }]}
           onPress={() => router.push('/school-transport')}
           activeOpacity={0.9}
         >
@@ -53,7 +53,7 @@ const ServicesSection: React.FC<ServicesSectionProps> = ({ colors, router, isUns
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={styles.cardContainer}
+          style={[styles.cardContainer, { backgroundColor: colors.card }]}
           onPress={() => router.push('/carpool')}
           activeOpacity={0.9}
         >

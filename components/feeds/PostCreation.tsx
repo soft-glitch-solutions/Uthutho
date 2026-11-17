@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { PostCreationProps } from '@/types';
 import { useRouter } from 'expo-router';
+import { useTheme } from '@/context/ThemeContext';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const isDesktop = SCREEN_WIDTH >= 1024;
@@ -38,6 +39,7 @@ const PostCreation: React.FC<ExtendedPostCreationProps> = ({
   isDesktop: propIsDesktop = false,
   selectedCommunity,
 }) => {
+  const { colors } = useTheme();
   const desktopMode = isDesktop || propIsDesktop;
   const [uploading, setUploading] = useState(false);
   const router = useRouter();
@@ -75,10 +77,10 @@ const PostCreation: React.FC<ExtendedPostCreationProps> = ({
   const canPost = newPost.trim() && !isOverLimit && !uploading;
 
   return (
-    <View style={[styles.postCreationContainer, desktopMode && styles.postCreationContainerDesktop]}>
+    <View style={[styles.postCreationContainer, desktopMode && styles.postCreationContainerDesktop, { backgroundColor: colors.card, borderColor: colors.border }]}>
       {selectedCommunity && (
         <View style={[styles.communityHeader, desktopMode && styles.communityHeaderDesktop]}>
-          <Text style={[styles.communityHeaderText, desktopMode && styles.communityHeaderTextDesktop]}>
+          <Text style={[styles.communityHeaderText, desktopMode && styles.communityHeaderTextDesktop, { color: colors.textSecondary }]}>
             Posting in{' '}
           </Text>
           
@@ -99,11 +101,12 @@ const PostCreation: React.FC<ExtendedPostCreationProps> = ({
       <TextInput
         style={[
           styles.postInput,
+          { backgroundColor: colors.inputBackground, borderColor: colors.border, color: colors.text },
           desktopMode && styles.postInputDesktop,
           isOverLimit && styles.postInputError,
         ]}
         placeholder="What's happening in the community?"
-        placeholderTextColor="#777"
+        placeholderTextColor={colors.placeholder}
         value={newPost}
         onChangeText={setNewPost}
         multiline

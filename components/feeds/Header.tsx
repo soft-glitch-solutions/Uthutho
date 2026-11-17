@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { Bell, Plus, MapPin, Bus, PenLine } from 'lucide-react-native';
 import { Community } from '@/types/feeds';
+import { useTheme } from '@/context/ThemeContext';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -36,10 +37,11 @@ const Header: React.FC<HeaderProps> = ({
   onComposePress,
   userAvatarUrl,
 }) => {
+  const { colors } = useTheme();
   const hasCommunity = !!selectedCommunity;
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
       {/* ── Top bar ── */}
       <View style={styles.topBar}>
         {/* Left: label / type badge */}
@@ -61,10 +63,10 @@ const Header: React.FC<HeaderProps> = ({
         {/* Right: bell + plus */}
         <View style={styles.topActions}>
           <TouchableOpacity
-            style={styles.iconBtn}
+            style={[styles.iconBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
             onPress={() => router.push('/notification')}
           >
-            <Bell size={20} color="#ffffff" />
+            <Bell size={20} color={colors.text} />
             {unreadNotifications > 0 && (
               <View style={styles.notifBadge}>
                 <Text style={styles.notifBadgeText}>
@@ -75,7 +77,7 @@ const Header: React.FC<HeaderProps> = ({
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={styles.iconBtn}
+            style={[styles.iconBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
             onPress={() => router.push('/explore-communities')}
           >
             <Plus size={20} color="#1ea2b1" />
@@ -85,10 +87,10 @@ const Header: React.FC<HeaderProps> = ({
 
       {/* ── Title ── */}
       <View style={styles.titleBlock}>
-        <Text style={styles.greetingText}>
+        <Text style={[styles.greetingText, { color: colors.textSecondary }]}>
           {hasCommunity ? 'Viewing community,' : 'Stay connected,'}
         </Text>
-        <Text style={styles.headingText}>
+        <Text style={[styles.headingText, { color: colors.text }]}>
           {hasCommunity ? selectedCommunity!.name : "what's happening?"}
         </Text>
       </View>

@@ -679,7 +679,7 @@ export default function ProfileScreen() {
   return (
     <>
       <ScrollView
-        style={[styles.container, { backgroundColor: '#000000' }]}
+        style={[styles.container, { backgroundColor: colors.background }]}
         contentContainerStyle={[styles.contentContainer, isDesktop && styles.contentContainerDesktop]}
         showsVerticalScrollIndicator={false}
       >

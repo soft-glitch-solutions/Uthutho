@@ -9,6 +9,7 @@ import {
 import { EmptyPostsProps } from '@/types';
 import { DotLottieReact } from '@lottiefiles/dotlottie-react';
 import LottieView from 'lottie-react-native';
+import { useTheme } from '@/context/ThemeContext';
 
 const FlyboxAnimation = ({ style }: { style?: any }) => {
   const animationRef = useRef<any>(null);
@@ -47,18 +48,20 @@ const EmptyPosts: React.FC<EmptyPostsProps> = ({
   subtitle = "Be the first to post in this community",
   showAnimation = true,
 }) => {
+  const { colors } = useTheme();
+
   return (
-    <View style={styles.emptyPosts}>
+    <View style={[styles.emptyPosts, { backgroundColor: colors.background }]}>
       
-      <Text style={styles.emptyPostsText}>{title}</Text>
-      <Text style={styles.emptyPostsSubtext}>{subtitle}</Text>
+      <Text style={[styles.emptyPostsText, { color: colors.text }]}>{title}</Text>
+      <Text style={[styles.emptyPostsSubtext, { color: colors.textSecondary }]}>{subtitle}</Text>
       
-      <View style={styles.suggestions}>
+      <View style={[styles.suggestions, { backgroundColor: colors.card, borderColor: colors.border }]}>
         <Text style={styles.suggestionsTitle}>Start the conversation:</Text>
-        <Text style={styles.suggestion}>• Share your commuting experience</Text>
-        <Text style={styles.suggestion}>• Ask questions about routes</Text>
-        <Text style={styles.suggestion}>• Post updates about delays or changes</Text>
-        <Text style={styles.suggestion}>• Share tips for other commuters</Text>
+        <Text style={[styles.suggestion, { color: colors.textSecondary }]}>• Share your commuting experience</Text>
+        <Text style={[styles.suggestion, { color: colors.textSecondary }]}>• Ask questions about routes</Text>
+        <Text style={[styles.suggestion, { color: colors.textSecondary }]}>• Post updates about delays or changes</Text>
+        <Text style={[styles.suggestion, { color: colors.textSecondary }]}>• Share tips for other commuters</Text>
       </View>
     </View>
   );

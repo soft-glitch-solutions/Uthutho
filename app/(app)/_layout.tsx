@@ -121,11 +121,11 @@ const CustomDrawerContent = (props) => {
   const visibleRoutes = props.state.routes.filter(route => VISIBLE_DRAWER_SCREENS.includes(route.name));
 
   return (
-    <View style={styles.drawerContainer}>
+    <View style={[styles.drawerContainer, { backgroundColor: colors.background }]}>
       {/* Header */}
-      <View style={[styles.drawerHeader, isSmallMobile && styles.drawerHeaderSmall]}>
+        <View style={[styles.drawerHeader, isSmallMobile && styles.drawerHeaderSmall]}>
         <View style={styles.logoTextRow}>
-          <Text style={styles.logoText}>Uthutho</Text>
+          <Text style={[styles.logoText, { color: colors.text }]}>Uthutho</Text>
           <Text style={[styles.logoDot, { color: BRAND_COLOR }]}>.</Text>
         </View>
         <Text style={styles.readyText}>Move Smarter</Text>
@@ -146,15 +146,15 @@ const CustomDrawerContent = (props) => {
               onPressOut={handlePressOut}
               style={[
                 styles.drawerItem,
-                { transform: [{ scale: scaleAnim }], backgroundColor: isFocused ? '#111' : 'transparent' },
+                { transform: [{ scale: scaleAnim }], backgroundColor: isFocused ? colors.surface : 'transparent' },
                 isSmallMobile && styles.drawerItemSmall
               ]}
             >
               <View style={styles.drawerItemContent}>
-                <View style={[styles.iconContainer, { backgroundColor: isFocused ? BRAND_COLOR : '#111' }, isSmallMobile && styles.iconContainerSmall]}>
-                  <IconComponent color={isFocused ? '#000' : '#444'} size={16} />
+                <View style={[styles.iconContainer, { backgroundColor: isFocused ? BRAND_COLOR : colors.surface }, isSmallMobile && styles.iconContainerSmall]}>
+                  <IconComponent color={isFocused ? '#000' : colors.mutedText} size={16} />
                 </View>
-                <Text style={[styles.drawerLabel, { color: isFocused ? '#FFF' : '#666', fontWeight: isFocused ? '900' : '600' }, isSmallMobile && styles.drawerLabelSmall]}>
+                <Text style={[styles.drawerLabel, { color: colors.text, fontWeight: isFocused ? '900' : '600', opacity: isFocused ? 1 : 0.72 }, isSmallMobile && styles.drawerLabelSmall]}>
                   {options.title || route.name}
                 </Text>
               </View>
@@ -169,44 +169,48 @@ const CustomDrawerContent = (props) => {
             onPress={() => isDriver ? props.navigation.navigate('driver-dashboard') : props.navigation.navigate('driver-onboarding')}
             onPressIn={handlePressIn}
             onPressOut={handlePressOut}
-            style={[styles.driverItem, { transform: [{ scale: scaleAnim }] }, isSmallMobile && styles.driverItemSmall]}
+            style={[
+              styles.driverItem,
+              { transform: [{ scale: scaleAnim }], backgroundColor: colors.card, borderColor: colors.border },
+              isSmallMobile && styles.driverItemSmall,
+            ]}
           >
             <View style={styles.driverContent}>
               <View style={[
-                styles.driverIconBox,
+                 styles.driverIconBox,
                 { backgroundColor: isDriver ? BRAND_COLOR : isPending ? '#fbbf24' : '#8B5CF6' },
                 isSmallMobile && styles.driverIconBoxSmall
               ]}>
                 {isDriver ? <BarChart3 size={16} color="#000" strokeWidth={2.5} /> : isPending ? <Clock size={16} color="#000" /> : <Car size={16} color="#FFF" />}
               </View>
               <View style={styles.driverTexts}>
-                <Text style={[styles.driverTitle, isPending && { color: '#fbbf24' }]}>
+                <Text style={[styles.driverTitle, { color: colors.text }, isPending && { color: '#fbbf24' }]}>
                   {isDriver ? 'DASHBOARD' : isPending ? 'STATUS PENDING' : 'BECOME DRIVER'}
                 </Text>
-                <Text style={styles.driverSubtitle}>
+                <Text style={[styles.driverSubtitle, { color: colors.mutedText }]}>
                   {isDriver ? 'Manage Services' : isPending ? 'Reviewing Documents' : 'Earn with Uthutho'}
                 </Text>
               </View>
             </View>
-            <ChevronRight size={14} color="#333" />
+            <ChevronRight size={14} color={colors.mutedText} />
           </AnimatedPressable>
         )}
       </ScrollView>
 
       {/* Footer */}
-      <View style={[styles.drawerFooter, isSmallMobile && styles.drawerFooterSmall]}>
+      <View style={[styles.drawerFooter, { borderTopColor: colors.border }, isSmallMobile && styles.drawerFooterSmall]}>
         <View style={[styles.socialContainer, isSmallMobile && styles.socialContainerSmall]}>
-          <Pressable onPress={() => Linking.openURL('https://www.linkedin.com/company/uthutho')} style={styles.socialIcon}>
-            <Linkedin size={14} color="#444" />
+          <Pressable onPress={() => Linking.openURL('https://www.linkedin.com/company/uthutho')} style={[styles.socialIcon, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Linkedin size={14} color={colors.mutedText} />
           </Pressable>
-          <Pressable onPress={() => Linking.openURL('https://www.facebook.com/uthuthorsa/')} style={styles.socialIcon}>
-            <Facebook size={14} color="#444" />
+          <Pressable onPress={() => Linking.openURL('https://www.facebook.com/uthuthorsa/')} style={[styles.socialIcon, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Facebook size={14} color={colors.mutedText} />
           </Pressable>
-          <Pressable onPress={() => Linking.openURL('https://www.instagram.com/uthuthorsa/')} style={styles.socialIcon}>
-            <Instagram size={14} color="#444" />
+          <Pressable onPress={() => Linking.openURL('https://www.instagram.com/uthuthorsa/')} style={[styles.socialIcon, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Instagram size={14} color={colors.mutedText} />
           </Pressable>
         </View>
-        <Text style={styles.versionText}>v1.8.2 — READY TO MOVE</Text>
+        <Text style={[styles.versionText, { color: colors.mutedText }]}>v1.8.2 — READY TO MOVE</Text>
       </View>
     </View >
   );
@@ -221,8 +225,11 @@ export default function AppLayout() {
       screenOptions={{
         headerShown: false,
         drawerStyle: {
-          backgroundColor: '#000',
+          backgroundColor: colors.background,
           width: 280,
+        },
+        sceneContainerStyle: {
+          backgroundColor: colors.background,
         },
         drawerType: 'front',
         overlayColor: 'rgba(0,0,0,0.8)',

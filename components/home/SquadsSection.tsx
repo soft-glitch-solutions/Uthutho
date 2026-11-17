@@ -63,7 +63,7 @@ const SquadsSection = ({ userId, colors }: SquadsSectionProps) => {
       <View style={styles.sectionHeader}>
         <View style={styles.titleRow}>
           <Users size={20} color={colors.primary} />
-          <Text style={[styles.sectionTitle, { color: '#FFF' }]}>
+          <Text style={[styles.sectionTitle, { color: colors.text }]}>
             Communal Power
           </Text>
         </View>
@@ -73,23 +73,23 @@ const SquadsSection = ({ userId, colors }: SquadsSectionProps) => {
         {squad ? (
           <Animated.View entering={FadeInDown.duration(600)}>
             <TouchableOpacity 
-              style={styles.squadCard}
+              style={[styles.squadCard, { borderColor: colors.border }]}
               onPress={() => router.push('/squads')}
             >
               <LinearGradient
-                colors={['#111', '#050505']}
-                style={styles.squadCardInner}
+                colors={[colors.card, colors.background]}
+                style={[styles.squadCardInner, { borderColor: colors.border }]}
               >
                 <View style={styles.squadInfo}>
                   <View style={styles.squadIconBox}>
                     <ShieldCheck size={28} color={colors.primary} />
                   </View>
                   <View style={styles.squadTextInfo}>
-                    <Text style={styles.squadLabel}>YOUR LEGION</Text>
-                    <Text style={styles.squadName}>{squad.name}</Text>
+                    <Text style={[styles.squadLabel, { color: colors.mutedText }]}>YOUR LEGION</Text>
+                    <Text style={[styles.squadName, { color: colors.text }]}>{squad.name}</Text>
                     <View style={styles.squadStats}>
                       <Zap size={12} color={colors.primary} fill={colors.primary} />
-                      <Text style={styles.squadLevel}>Level {squad.level}</Text>
+                      <Text style={[styles.squadLevel, { color: colors.textSecondary }]}>Level {squad.level}</Text>
                     </View>
                   </View>
                 </View>
@@ -105,7 +105,7 @@ const SquadsSection = ({ userId, colors }: SquadsSectionProps) => {
         ) : (
           <Animated.View entering={FadeInDown.duration(600)}>
             <TouchableOpacity 
-              style={styles.joinCard}
+              style={[styles.joinCard, { backgroundColor: colors.card, borderColor: colors.border }]}
               onPress={() => router.push('/squads')}
             >
               <View style={styles.joinContent}>
@@ -113,8 +113,8 @@ const SquadsSection = ({ userId, colors }: SquadsSectionProps) => {
                   <Users size={24} color={colors.primary} />
                 </View>
                 <View style={styles.joinTextInfo}>
-                  <Text style={styles.joinTitle}>Join the Movement</Text>
-                  <Text style={styles.joinSubtitle}>Find your squad and dominate together.</Text>
+                  <Text style={[styles.joinTitle, { color: colors.text }]}>Join the Movement</Text>
+                  <Text style={[styles.joinSubtitle, { color: colors.mutedText }]}>Find your squad and dominate together.</Text>
                 </View>
                 <Plus size={24} color={colors.primary} />
               </View>

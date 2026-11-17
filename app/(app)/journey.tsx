@@ -59,7 +59,7 @@ const PremiumHeader = ({ onBack, onProfile, userProfile }: any) => {
 };
 
 export default function JourneyScreen() {
-  const { colors } = useTheme();
+  const { colors, isDark } = useTheme();
   const router = useRouter();
   const { activeJourney, loading, refreshActiveJourney } = useJourneyContext();
 
@@ -207,12 +207,12 @@ export default function JourneyScreen() {
 
   return (
     <KeyboardAvoidingView
-      style={styles.container}
+      style={[styles.container, { backgroundColor: colors.background }]}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
     >
       <Stack.Screen options={{ headerShown: false }} />
-      <StatusBar style="light" />
+      <StatusBar style={isDark ? 'light' : 'dark'} />
 
       <SafeAreaView style={styles.safeArea} edges={['top']}>
         <PremiumHeader
@@ -223,7 +223,7 @@ export default function JourneyScreen() {
 
         <View style={styles.greetingSection}>
           <Text style={styles.readyText}>READY TO MOVE</Text>
-          <Text style={styles.headingText}>My Journey</Text>
+          <Text style={[styles.headingText, { color: colors.text }]}>My Journey</Text>
         </View>
 
         {renderContent()}

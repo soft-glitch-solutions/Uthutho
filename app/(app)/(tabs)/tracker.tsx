@@ -167,11 +167,11 @@ export default function TrackerScreen() {
   };
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
       <Stack.Screen options={{ headerShown: false }} />
 
       {/* Global Branding Header */}
-      <View style={styles.topBrandingWrapper}>
+      <View style={[styles.topBrandingWrapper, { backgroundColor: colors.background }]}>
         <View style={styles.topRow}>
           <View style={styles.leftBranding}>
             <Pressable onPress={() => (navigation as any).openDrawer()} style={styles.menuBtn}>
@@ -179,7 +179,7 @@ export default function TrackerScreen() {
             </Pressable>
             <View style={styles.logoContainer}>
               <View style={styles.logoTextRow}>
-                <Text style={styles.logoText}>Uthutho</Text>
+                <Text style={[styles.logoText, { color: colors.text }]}>Uthutho</Text>
                 <Text style={[styles.logoDot, { color: colors.primary }]}>.</Text>
               </View>
               <Text style={styles.moveSmarter}>MOVE SMARTER</Text>
@@ -191,7 +191,7 @@ export default function TrackerScreen() {
               style={styles.iconButton}
               onPress={() => setViewMode(viewMode === 'grid' ? 'list' : 'grid')}
             >
-              {viewMode === 'grid' ? <LayoutList size={22} color="#FFF" /> : <Grid3x3 size={22} color="#FFF" />}
+              {viewMode === 'grid' ? <LayoutList size={22} color={colors.text} /> : <Grid3x3 size={22} color={colors.text} />}
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.addButton}
@@ -204,8 +204,8 @@ export default function TrackerScreen() {
       </View>
 
       {/* Tracker Specific Header Actions */}
-      <View style={styles.trackerHeader}>
-        <Text style={styles.sectionTitle}>My Wallet</Text>
+      <View style={[styles.trackerHeader, { backgroundColor: colors.background }]}>
+        <Text style={[styles.sectionTitle, { color: colors.text }]}>My Wallet</Text>
         <View style={styles.headerActions}>
 
         </View>

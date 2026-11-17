@@ -23,6 +23,7 @@ import { captureRef } from 'react-native-view-shot';
 import { Animated } from 'react-native';
 import Reanimated, { FadeInUp, SlideInUp } from 'react-native-reanimated';
 import { useTutorial } from '@/context/TutorialContext';
+import { useTheme } from '@/context/ThemeContext';
 
 
 // Import components (Remove AddCommunityScreen import)
@@ -101,15 +102,21 @@ const WeekRangeHeader: React.FC<{
   setPostFilter: (filter: PostFilter) => void;
   isDesktop?: boolean;
 }> = ({ weekRange, postFilter, setPostFilter, isDesktop = false }) => {
+  const { colors } = useTheme();
+
   return (
-    <View style={[styles.weekRangeWrapper, isDesktop && styles.weekRangeWrapperDesktop]}>
-      <Text style={[styles.weekRangeText, isDesktop && styles.weekRangeTextDesktop]}>{weekRange}</Text>
+    <View style={[
+      styles.weekRangeWrapper,
+      isDesktop && styles.weekRangeWrapperDesktop,
+      { backgroundColor: isDesktop ? colors.card : colors.background, borderColor: colors.border },
+    ]}>
+      <Text style={[styles.weekRangeText, isDesktop && styles.weekRangeTextDesktop, { color: colors.textSecondary }]}>{weekRange}</Text>
       <View style={[styles.filterButtons, isDesktop && styles.filterButtonsDesktop]}>
         <TouchableOpacity onPress={() => setPostFilter('week')}>
           <Text style={[
             styles.filterText,
             isDesktop && styles.filterTextDesktop,
-            postFilter === 'week' && styles.filterTextActive
+            postFilter === 'week' ? styles.filterTextActive : { color: colors.mutedText }
           ]}>
             This Week
           </Text>
@@ -118,7 +125,7 @@ const WeekRangeHeader: React.FC<{
           <Text style={[
             styles.filterText,
             isDesktop && styles.filterTextDesktop,
-            postFilter === 'today' && styles.filterTextActive
+            postFilter === 'today' ? styles.filterTextActive : { color: colors.mutedText }
           ]}>
             Today
           </Text>
@@ -127,7 +134,7 @@ const WeekRangeHeader: React.FC<{
           <Text style={[
             styles.filterText,
             isDesktop && styles.filterTextDesktop,
-            postFilter === 'all' && styles.filterTextActive
+            postFilter === 'all' ? styles.filterTextActive : { color: colors.mutedText }
           ]}>
             All
           </Text>
@@ -143,6 +150,7 @@ const WeekRangeHeader: React.FC<{
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export default function FeedsScreen() {
+  const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const { refs } = useTutorial();
@@ -788,15 +796,15 @@ export default function FeedsScreen() {
         )}
         {previewMode && !isFollowingPreview ? (
           <View style={styles.previewPostCreation}>
-            <MessageSquare size={20} color="#555555" />
-            <Text style={styles.previewPostCreationText}>
+            <MessageSquare size={20} color={colors.mutedText} />
+            <Text style={[styles.previewPostCreationText, { color: colors.mutedText }]}>
               Follow this community to post and comment
             </Text>
           </View>
         ) : (
           selectedCommunity && selectedCommunity.id !== 'all_communities' && (
             <TouchableOpacity
-              style={styles.mobileComposeBar}
+              style={[styles.mobileComposeBar, { backgroundColor: colors.card, borderColor: colors.border }]}
               onPress={() => setShowPostModal(true)}
               activeOpacity={0.7}
             >
@@ -804,8 +812,8 @@ export default function FeedsScreen() {
                 source={{ uri: userProfile?.avatar_url || 'https://ui-avatars.com/api/?name=U&background=111&color=fff' }}
                 style={styles.mobileComposeAvatar}
               />
-              <View style={styles.mobileComposeFakeInput}>
-                <Text style={styles.mobileComposePlaceholder}>
+              <View style={[styles.mobileComposeFakeInput, { backgroundColor: colors.inputBackground, borderColor: colors.border }]}>
+                <Text style={[styles.mobileComposePlaceholder, { color: colors.placeholder }]}>
                   What's happening in {selectedCommunity.name}?
                 </Text>
               </View>
@@ -827,7 +835,7 @@ export default function FeedsScreen() {
   // Show empty state if no communities
   if (communities.length === 0) {
     return (
-      <View style={[styles.container, isDesktop && styles.containerDesktop, { paddingTop: Math.max(insets.top, 8) }]}>
+      <View style={[styles.container, isDesktop && styles.containerDesktop, { paddingTop: Math.max(insets.top, 8), backgroundColor: colors.background }]}>
         <EmptyState
           unreadNotifications={unreadNotifications}
           router={router}
@@ -838,11 +846,11 @@ export default function FeedsScreen() {
   }
 
   return (
-    <View style={[styles.container, isDesktop && styles.containerDesktop, { paddingTop: Math.max(insets.top, 8) }]}>
+    <View style={[styles.container, isDesktop && styles.containerDesktop, { paddingTop: Math.max(insets.top, 8), backgroundColor: colors.background }]}>
       {isDesktop ? (
         <>
           {/* Desktop Header */}
-          <View style={styles.desktopHeaderContainer}>
+          <View style={[styles.desktopHeaderContainer, { backgroundColor: colors.background, borderBottomColor: colors.border }]}>
             <Header
               unreadNotifications={unreadNotifications}
               router={router}
@@ -852,10 +860,10 @@ export default function FeedsScreen() {
           </View>
 
           {/* Desktop main content */}
-          <View style={styles.desktopMainWrapper}>
-            <View style={styles.desktopContentWrapper}>
+            <View style={[styles.desktopMainWrapper, { backgroundColor: colors.background }]}>
+            <View style={[styles.desktopContentWrapper, { backgroundColor: colors.background }]}>
               {/* Left sidebar - Community tabs */}
-              <View style={styles.desktopSidebar}>
+              <View style={[styles.desktopSidebar, { backgroundColor: colors.background, borderRightColor: colors.border }]}>
                 <CommunityTabs
                   communities={communities}
                   selectedCommunity={selectedCommunity}
@@ -865,23 +873,23 @@ export default function FeedsScreen() {
                 />
 
                 {/* Desktop community stats */}
-                <View style={styles.communityStats}>
-                  <Text style={styles.communityStatsTitle}>Community Stats</Text>
+                <View style={[styles.communityStats, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                  <Text style={[styles.communityStatsTitle, { color: colors.text }]}>Community Stats</Text>
                   <View style={styles.communityStatItem}>
-                    <Text style={styles.communityStatNumber}>{posts.length}</Text>
-                    <Text style={styles.communityStatLabel}>Posts This Week</Text>
+                    <Text style={[styles.communityStatNumber, { color: colors.primary }]}>{posts.length}</Text>
+                    <Text style={[styles.communityStatLabel, { color: colors.mutedText }]}>Posts This Week</Text>
                   </View>
                   <View style={styles.communityStatItem}>
-                    <Text style={styles.communityStatNumber}>
+                    <Text style={[styles.communityStatNumber, { color: colors.primary }]}>
                       {posts.reduce((acc, post) => acc + (post.post_reactions?.length || 0), 0)}
                     </Text>
-                    <Text style={styles.communityStatLabel}>Reactions</Text>
+                    <Text style={[styles.communityStatLabel, { color: colors.mutedText }]}>Reactions</Text>
                   </View>
                 </View>
               </View>
 
               {/* Main feed area */}
-              <View style={styles.desktopMain}>
+              <View style={[styles.desktopMain, { backgroundColor: colors.background }]}>
                 {/* Right sidebar - Trending/Recent activity */}
 
                 {weekRange && (
@@ -899,11 +907,11 @@ export default function FeedsScreen() {
                 {/* Desktop post creation button */}
                 {selectedCommunity && selectedCommunity.id !== 'all_communities' && canPost && (
                   <TouchableOpacity
-                    style={styles.desktopCreatePostBtn}
+                    style={[styles.desktopCreatePostBtn, { backgroundColor: colors.card, borderColor: colors.border }]}
                     onPress={() => setShowPostModal(true)}
                   >
-                    <MessageSquare size={16} color="#555555" />
-                    <Text style={styles.desktopCreatePostText}>What's happening in the community?</Text>
+                    <MessageSquare size={16} color={colors.mutedText} />
+                    <Text style={[styles.desktopCreatePostText, { color: colors.mutedText }]}>What's happening in the community?</Text>
                     <View style={styles.desktopCreatePostAction}>
                       <Text style={styles.desktopCreatePostActionText}>Post</Text>
                     </View>
@@ -959,9 +967,9 @@ export default function FeedsScreen() {
               </View>
 
               {/* Right sidebar - Trending/Recent activity */}
-              <View style={styles.desktopSidebarRight}>
-                <View style={styles.trendingSection}>
-                  <Text style={styles.trendingTitle}>Trending Posts</Text>
+              <View style={[styles.desktopSidebarRight, { backgroundColor: colors.background, borderLeftColor: colors.border }]}>
+                <View style={[styles.trendingSection, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                  <Text style={[styles.trendingTitle, { color: colors.text }]}>Trending Posts</Text>
                   {posts.slice(0, 3).map((post, index) => (
                     <TouchableOpacity
                       key={post.id}
@@ -970,10 +978,10 @@ export default function FeedsScreen() {
                     >
                       <Text style={styles.trendingPostIndex}>#{index + 1}</Text>
                       <View style={styles.trendingPostContent}>
-                        <Text style={styles.trendingPostText} numberOfLines={2}>
+                        <Text style={[styles.trendingPostText, { color: colors.textSecondary }]} numberOfLines={2}>
                           {post.content}
                         </Text>
-                        <Text style={styles.trendingPostReactions}>
+                        <Text style={[styles.trendingPostReactions, { color: colors.mutedText }]}>
                           🔥 {post.post_reactions.filter(r => r.reaction_type === 'fire').length}
                         </Text>
                       </View>
@@ -1051,6 +1059,7 @@ export default function FeedsScreen() {
             contentContainerStyle={[
               styles.postsListContent,
               previewMode && styles.previewContent,
+              { backgroundColor: colors.background },
             ]}
             onScroll={Animated.event(
               [{ nativeEvent: { contentOffset: { y: scrollY } } }],
