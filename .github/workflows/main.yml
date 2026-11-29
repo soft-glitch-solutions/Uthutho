@@ -79,9 +79,6 @@ jobs:
             echo "DIR=/home/bpyshwey/mobile.uthutho.co.za" >> $GITHUB_OUTPUT
           fi
 
-      # ----------------------------------------
-      # DEPLOY USING SFTP ACTION
-      # ----------------------------------------
       - name: Deploy files to server
         uses: wlixcc/SFTP-Deploy-Action@v1.2.4
         with:
