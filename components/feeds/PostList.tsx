@@ -7,7 +7,6 @@ import PostCreation from './PostCreation';
 import PostCard from './PostCard';
 import EmptyPosts from './EmptyPosts';
 import NativeAd from './NativeAd'; // Import the NativeAd component
-import { useSubscription } from '@/context/SubscriptionContext';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const isDesktop = SCREEN_WIDTH >= 1024;
@@ -54,18 +53,18 @@ const PostList: React.FC<PostListProps> = ({
   isFollowingPreview = false,
 }) => {
   const desktopMode = isDesktop || propIsDesktop;
-  const { isAdFree } = useSubscription();
+
 
   // Intersperse ads into the posts list
   const dataWithAds: PostListItem[] = isAdFree
     ? posts
     : posts.reduce<PostListItem[]>((acc, post, index) => {
-        acc.push(post);
-        if ((index + 1) % 5 === 0) {
-          acc.push({ isAd: true, id: `ad-${index}` });
-        }
-        return acc;
-      }, []);
+      acc.push(post);
+      if ((index + 1) % 5 === 0) {
+        acc.push({ isAd: true, id: `ad-${index}` });
+      }
+      return acc;
+    }, []);
 
   return (
     <FlatList
@@ -107,15 +106,15 @@ const PostList: React.FC<PostListProps> = ({
       ListEmptyComponent={
         <EmptyPosts
           title={
-            previewMode && !isFollowingPreview 
-              ? "Follow to See Posts" 
+            previewMode && !isFollowingPreview
+              ? "Follow to See Posts"
               : selectedCommunity ? "No Posts Yet" : "Select a Community"
           }
           subtitle={
             previewMode && !isFollowingPreview
               ? "Follow this community to see what people are posting"
-              : selectedCommunity 
-                ? "Be the first to post in this community" 
+              : selectedCommunity
+                ? "Be the first to post in this community"
                 : "Choose a community to see posts"
           }
           showAnimation={!!selectedCommunity && (!previewMode || isFollowingPreview)}
@@ -123,8 +122,8 @@ const PostList: React.FC<PostListProps> = ({
         />
       }
       refreshControl={
-        <RefreshControl 
-          refreshing={refreshing} 
+        <RefreshControl
+          refreshing={refreshing}
           onRefresh={onRefresh}
           tintColor="#1ea2b1"
           colors={['#1ea2b1']}

@@ -5,7 +5,7 @@ import { StatusBar } from 'expo-status-bar';
 import { Platform } from 'react-native';
 import * as SystemUI from 'expo-system-ui';
 import { ThemeProvider, useTheme } from '../context/ThemeContext';
-import { SubscriptionProvider } from '../context/SubscriptionContext';
+
 import { WaitingProvider } from '../context/WaitingContext';
 import { LanguageProvider } from '../context/LanguageContext';
 import { supabase } from '../lib/supabase';
@@ -185,31 +185,31 @@ function RootLayoutContent() {
   }, [colors.background]);
 
   return (
-    <SubscriptionProvider>
-      <WaitingProvider>
-        <LanguageProvider>
-          <NetworkGate>
-            <WebInstallBanner />
-            <StatusBar style={isDark ? 'light' : 'dark'} />
-            <Stack
-              screenOptions={{
-                headerShown: false,
-                animation: 'fade',
-                gestureEnabled: true,
-                contentStyle: { backgroundColor: colors.background },
-              }}
-            >
-              <Stack.Screen name="index" options={{ gestureEnabled: false }} />
-              <Stack.Screen name="onboarding" options={{ gestureEnabled: false }} />
-              <Stack.Screen name="confirmation" options={{ gestureEnabled: false }} />
-              <Stack.Screen name="auth" options={{ gestureEnabled: false }} />
-              <Stack.Screen name="reset-password" options={{ gestureEnabled: false }} />
-              <Stack.Screen name="auth/callback" options={{ gestureEnabled: false }} />
-              <Stack.Screen name="(app)" options={{ gestureEnabled: false }} />
-            </Stack>
-          </NetworkGate>
-        </LanguageProvider>
-      </WaitingProvider>
-    </SubscriptionProvider>
+
+    <WaitingProvider>
+      <LanguageProvider>
+        <NetworkGate>
+          <WebInstallBanner />
+          <StatusBar style={isDark ? 'light' : 'dark'} />
+          <Stack
+            screenOptions={{
+              headerShown: false,
+              animation: 'fade',
+              gestureEnabled: true,
+              contentStyle: { backgroundColor: colors.background },
+            }}
+          >
+            <Stack.Screen name="index" options={{ gestureEnabled: false }} />
+            <Stack.Screen name="onboarding" options={{ gestureEnabled: false }} />
+            <Stack.Screen name="confirmation" options={{ gestureEnabled: false }} />
+            <Stack.Screen name="auth" options={{ gestureEnabled: false }} />
+            <Stack.Screen name="reset-password" options={{ gestureEnabled: false }} />
+            <Stack.Screen name="auth/callback" options={{ gestureEnabled: false }} />
+            <Stack.Screen name="(app)" options={{ gestureEnabled: false }} />
+          </Stack>
+        </NetworkGate>
+      </LanguageProvider>
+    </WaitingProvider>
+
   );
 }

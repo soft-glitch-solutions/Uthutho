@@ -10,7 +10,6 @@ import {
 } from 'react-native';
 import { BadgeCheck, ShieldOff, Sparkles } from 'lucide-react-native';
 import { useTheme } from '@/context/ThemeContext';
-import { useSubscription } from '@/context/SubscriptionContext';
 
 export function AdFreeBanner() {
   const { colors } = useTheme();
@@ -114,7 +113,7 @@ export function AdFreeBanner() {
             styles.subscribeButton,
             { backgroundColor: colors.primary },
             (!isConfigured || !monthlyPackage || isLoading || isPurchasing) &&
-              styles.disabledButton,
+            styles.disabledButton,
           ]}
           testID="subscribe-ad-free-button"
         >

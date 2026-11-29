@@ -557,10 +557,10 @@ export default function EnhancedTabLayout() {
             display: 'none', // Hide default tab bar
           },
           headerShown: false,
-          // Add padding to content for desktop to account for top nav bar
-          contentStyle: {
+          // Bound tab scenes so content never renders behind the desktop top bar or mobile floating tab bar
+          sceneStyle: {
             paddingTop: isDesktop ? 60 : 0,
-            paddingBottom: isDesktop ? 0 : (IS_SMALL_SCREEN ? 90 : 110), // Avoid floating tab bar on mobile
+            paddingBottom: isDesktop ? 0 : (IS_SMALL_SCREEN ? 92 : 108),
             backgroundColor: colors.background,
           },
         }}
