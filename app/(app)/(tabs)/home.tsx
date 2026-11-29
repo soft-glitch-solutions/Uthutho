@@ -5,6 +5,7 @@ import {
   Dimensions,
   Image,
   Linking,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -19,6 +20,8 @@ import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ChevronRight,
+  CloudSun,
+  Info,
   LocateFixed,
   Menu,
   Radar,
@@ -33,7 +36,7 @@ import SimpleDebugPanel from '@/components/debug/SimpleDebugPanel';
 import RateTripModal from '@/components/home/RateTripModal';
 import SearchOverlay from '@/components/home/SearchOverlay';
 import StopRoutesSheet from '@/components/home/StopRoutesSheet';
-import WazeHomeMap, { HomeMapStop, MapViewport } from '@/components/home/WazeHomeMap';
+import WazeHomeMap, { HomeMapHub, HomeMapStop, MapViewport } from '@/components/home/WazeHomeMap';
 import { useJourneyContext } from '@/context/JourneyContext';
 import { useTheme } from '@/context/ThemeContext';
 import { useTutorial } from '@/context/TutorialContext';
@@ -67,16 +70,27 @@ export default function HomeScreen() {
   const { activeJourney, loading: journeyLoading, refreshActiveJourney } = useJourneyContext();
 
   const [userLocation, setUserLocation] = useState<LocationCoords | null>(null);
+  const [journeyDistanceKm, setJourneyDistanceKm] = useState(0);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [isLocating, setIsLocating] = useState(true);
 
   const [userProfile, setUserProfile] = useState<any>(null);
+  const [searchedLocation, setSearchedLocation] = useState<{ latitude: number; longitude: number; name: string; fullAddress: string } | null>(null);
+  const [weather, setWeather] = useState<{ temperature: number; apparentTemperature: number; label: string } | null>(null);
+  const [selectedHub, setSelectedHub] = useState<HomeMapHub | null>(null);
+  const [hubRoutes, setHubRoutes] = useState<any[]>([]);
+  const [hubRoutesLoading, setHubRoutesLoading] = useState(false);
   const [rawStops, setRawStops] = useState<any[]>([]);
+  const [rawHubs, setRawHubs] = useState<HomeMapHub[]>([]);
   const [waitingCounts, setWaitingCounts] = useState<Record<string, number>>({});
   const [isStopsLoading, setIsStopsLoading] = useState(true);
   const [viewport, setViewport] = useState<MapViewport | null>(null);
   const stopsCacheRef = useRef<Map<string, any>>(new Map());
+  const hubsCacheRef = useRef<Map<string, HomeMapHub>>(new Map());
   const viewportFetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const previousJourneyLocationRef = useRef<LocationCoords | null>(null);
+  const refreshJourneyRef = useRef(refreshActiveJourney);
+  refreshJourneyRef.current = refreshActiveJourney;
 
   const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
   const [isCardDismissed, setIsCardDismissed] = useState(true);
@@ -150,8 +164,25 @@ export default function HomeScreen() {
           stopsQuery = stopsQuery.limit(200);
         }
 
-        const [stopsRes, waitingRes] = await Promise.allSettled([
+        let hubsQuery = supabase
+          .from('hubs')
+          .select('id, name, latitude, longitude');
+        if (bounds) {
+          const latPad = Math.max(0.015, (bounds.north - bounds.south) * 0.2);
+          const lngPad = Math.max(0.015, (bounds.east - bounds.west) * 0.2);
+          hubsQuery = hubsQuery
+            .gte('latitude', bounds.south - latPad)
+            .lte('latitude', bounds.north + latPad)
+            .gte('longitude', bounds.west - lngPad)
+            .lte('longitude', bounds.east + lngPad)
+            .limit(100);
+        } else {
+          hubsQuery = hubsQuery.limit(100);
+        }
+
+        const [stopsRes, hubsRes, waitingRes] = await Promise.allSettled([
           stopsQuery,
+          hubsQuery,
           supabase
             .from('stop_waiting')
             .select('stop_id')
@@ -160,6 +191,20 @@ export default function HomeScreen() {
 
         if (stopsRes.status === 'fulfilled' && stopsRes.value.data) {
           mergeStopsIntoCache(stopsRes.value.data);
+        }
+
+        if (hubsRes.status === 'fulfilled' && hubsRes.value.data) {
+          hubsRes.value.data.forEach((hub: any) => {
+            if (hub?.id && Number.isFinite(Number(hub.latitude)) && Number.isFinite(Number(hub.longitude))) {
+              hubsCacheRef.current.set(hub.id, {
+                id: hub.id,
+                name: hub.name || 'Transport hub',
+                latitude: Number(hub.latitude),
+                longitude: Number(hub.longitude),
+              });
+            }
+          });
+          setRawHubs(Array.from(hubsCacheRef.current.values()));
         }
 
         if (waitingRes.status === 'fulfilled' && waitingRes.value.data) {
@@ -328,6 +373,46 @@ export default function HomeScreen() {
     };
   }, [fetchUserProfile, fetchStopsAndWaiting, startLocationTracking]);
 
+  useEffect(() => {
+    setJourneyDistanceKm(0);
+    previousJourneyLocationRef.current = null;
+    if (activeJourney?.id) {
+      setSelectedStopId(null);
+      setIsCardDismissed(true);
+      setSearchedLocation(null);
+    }
+  }, [activeJourney?.id]);
+
+  useEffect(() => {
+    if (!activeJourney || !userLocation) {
+      previousJourneyLocationRef.current = null;
+      return;
+    }
+    const previous = previousJourneyLocationRef.current;
+    if (previous) {
+      const segmentKm = calculateDistance(previous.lat, previous.lng, userLocation.lat, userLocation.lng);
+      // Ignore GPS jitter and implausible jumps; count only actual movement segments.
+      if (segmentKm >= 0.008 && segmentKm <= 1.5) {
+        setJourneyDistanceKm((distance) => distance + segmentKm);
+      }
+    }
+    previousJourneyLocationRef.current = userLocation;
+  }, [activeJourney?.id, userLocation]);
+
+  useEffect(() => {
+    if (!activeJourney?.id) return;
+    const channel = supabase
+      .channel(`home-active-journey-${activeJourney.id}`)
+      .on('postgres_changes', {
+        event: 'UPDATE', schema: 'public', table: 'journeys', filter: `id=eq.${activeJourney.id}`,
+      }, () => refreshJourneyRef.current?.())
+      .on('postgres_changes', {
+        event: '*', schema: 'public', table: 'stop_waiting', filter: `journey_id=eq.${activeJourney.id}`,
+      }, () => refreshJourneyRef.current?.())
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  }, [activeJourney?.id]);
+
   // Check for pending journey rating
   useEffect(() => {
     const checkForRating = async () => {
@@ -354,7 +439,9 @@ export default function HomeScreen() {
   // Compute enriched stops for the map (expands as you zoom out) and sorted nearest chips
   const allEnrichedStops: HomeMapStop[] = useMemo(() => {
     if (rawStops.length === 0) return [];
-    const origin = userLocation || viewport?.center || { lat: -33.9249, lng: 18.4241 };
+    const origin = searchedLocation
+      ? { lat: searchedLocation.latitude, lng: searchedLocation.longitude }
+      : userLocation || viewport?.center || { lat: -33.9249, lng: 18.4241 };
 
     return rawStops
       .filter(
@@ -384,7 +471,7 @@ export default function HomeScreen() {
         };
       })
       .sort((a, b) => a.distanceKm - b.distanceKm);
-  }, [rawStops, userLocation, viewport?.center, waitingCounts]);
+  }, [rawStops, userLocation, searchedLocation, viewport?.center, waitingCounts]);
 
   // Stops displayed on the map: dynamically includes stops in the zoomed/panned viewport
   const mapStops: HomeMapStop[] = useMemo(() => {
@@ -400,20 +487,70 @@ export default function HomeScreen() {
         s.longitude >= viewport.west - lngMargin &&
         s.longitude <= viewport.east + lngMargin
     );
-    const prioritized = inView.length > 0 ? inView : allEnrichedStops;
-    return prioritized.slice(0, 120);
+    return inView.slice(0, 120);
   }, [allEnrichedStops, viewport]);
 
+  const journeyStopsForMap: HomeMapStop[] = useMemo(() => {
+    if (!activeJourney?.stops?.length) return [];
+    const orderedStops = [...activeJourney.stops]
+      .filter((stop: any) => Number.isFinite(Number(stop.latitude)) && Number.isFinite(Number(stop.longitude)))
+      .sort((a: any, b: any) => Number(a.order_number) - Number(b.order_number));
+    if (!orderedStops.length) return [];
+    const sequence = Number(activeJourney.current_stop_sequence) || Number(orderedStops[0].order_number) || 0;
+    const currentStop = orderedStops.find((stop: any) => Number(stop.order_number) === sequence) ||
+      orderedStops.find((stop: any) => Number(stop.order_number) > sequence) || orderedStops[0];
+    const origin = userLocation || { lat: Number(currentStop.latitude), lng: Number(currentStop.longitude) };
+    return orderedStops.map((stop: any) => {
+      const latitude = Number(stop.latitude);
+      const longitude = Number(stop.longitude);
+      const order = Number(stop.order_number);
+      const distanceKm = calculateDistance(origin.lat, origin.lng, latitude, longitude);
+      return {
+        id: stop.id,
+        name: stop.name,
+        latitude,
+        longitude,
+        distanceKm,
+        distanceMeters: Math.round(distanceKm * 1000),
+        walkingMinutes: Math.max(1, Math.round(distanceKm / 0.0833)),
+        isWithinPerimeter: false,
+        waitingCount: waitingCounts[stop.id] || 0,
+        journeyStatus: order < Number(currentStop.order_number) ? 'passed' as const
+          : order === Number(currentStop.order_number) ? 'current' as const : 'upcoming' as const,
+      };
+    });
+  }, [activeJourney?.id, activeJourney?.stops, activeJourney?.current_stop_sequence, userLocation, waitingCounts]);
+
+  const journeyPath = useMemo(
+    () => journeyStopsForMap.map(({ latitude, longitude }) => ({ latitude, longitude })),
+    [journeyStopsForMap]
+  );
+  const displayedStops = activeJourney ? journeyStopsForMap : mapStops;
+
+  const mapHubs: HomeMapHub[] = useMemo(() => {
+    if (!viewport) return rawHubs.slice(0, 60);
+    const latMargin = Math.max(0.01, (viewport.north - viewport.south) * 0.25);
+    const lngMargin = Math.max(0.01, (viewport.east - viewport.west) * 0.25);
+    return rawHubs.filter((hub) =>
+      hub.latitude >= viewport.south - latMargin &&
+      hub.latitude <= viewport.north + latMargin &&
+      hub.longitude >= viewport.west - lngMargin &&
+      hub.longitude <= viewport.east + lngMargin
+    ).slice(0, 80);
+  }, [rawHubs, viewport]);
+  const displayedHubs = activeJourney ? [] : mapHubs;
+
   const nearbyStops: HomeMapStop[] = useMemo(
-    () => allEnrichedStops.slice(0, 12),
-    [allEnrichedStops]
+    () => activeJourney ? journeyStopsForMap : allEnrichedStops.slice(0, 12),
+    [activeJourney?.id, journeyStopsForMap, allEnrichedStops]
   );
 
   const selectedStop = useMemo(
     () =>
+      journeyStopsForMap.find((s) => s.id === selectedStopId) ||
       allEnrichedStops.find((s) => s.id === selectedStopId) ||
       null,
-    [allEnrichedStops, selectedStopId]
+    [allEnrichedStops, journeyStopsForMap, selectedStopId]
   );
 
   const stopsInsidePerimeterCount = useMemo(
@@ -424,6 +561,7 @@ export default function HomeScreen() {
   const handleViewportChange = useCallback(
     (nextViewport: MapViewport) => {
       setViewport(nextViewport);
+      if (activeJourney) return;
       if (viewportFetchTimerRef.current) {
         clearTimeout(viewportFetchTimerRef.current);
       }
@@ -431,7 +569,7 @@ export default function HomeScreen() {
         fetchStopsInBounds(nextViewport);
       }, 280);
     },
-    [fetchStopsInBounds]
+    [fetchStopsInBounds, activeJourney?.id]
   );
 
   useEffect(() => {
@@ -447,6 +585,69 @@ export default function HomeScreen() {
     setIsCardDismissed(false);
     setFocusStopNonce((n) => n + 1);
   }, []);
+
+  const handleSelectHub = useCallback((hubId: string) => {
+    const hub = rawHubs.find((item) => item.id === hubId);
+    if (hub) setSelectedHub(hub);
+  }, [rawHubs]);
+
+  const handleAddressSelected = useCallback((address: { latitude: number; longitude: number; name: string; fullAddress: string }) => {
+    setSearchedLocation(address);
+    setSelectedStopId(null);
+    setIsCardDismissed(true);
+    fetchStopsInBounds({
+      north: address.latitude + 0.06,
+      south: address.latitude - 0.06,
+      east: address.longitude + 0.06,
+      west: address.longitude - 0.06,
+    });
+  }, [fetchStopsInBounds]);
+
+  const weatherLatitude = searchedLocation?.latitude ?? userLocation?.lat;
+  const weatherLongitude = searchedLocation?.longitude ?? userLocation?.lng;
+
+  useEffect(() => {
+    let active = true;
+    const origin = Number.isFinite(weatherLatitude) && Number.isFinite(weatherLongitude)
+      ? { latitude: weatherLatitude as number, longitude: weatherLongitude as number }
+      : null;
+    if (!origin) return;
+    const loadWeather = async () => {
+      try {
+        const url = `https://api.open-meteo.com/v1/forecast?latitude=${origin.latitude}&longitude=${origin.longitude}&current=temperature_2m,apparent_temperature,weather_code&timezone=auto`;
+        const response = await fetch(url);
+        const data = await response.json();
+        const current = data?.current;
+        if (!active || !current) return;
+        const code = Number(current.weather_code);
+        const label = code === 0 ? 'Clear' : code < 3 ? 'Partly cloudy' : code < 50 ? 'Cloudy' : code < 70 ? 'Rain' : code < 80 ? 'Snow' : code < 90 ? 'Showers' : 'Thunderstorms';
+        setWeather({ temperature: Math.round(current.temperature_2m), apparentTemperature: Math.round(current.apparent_temperature), label });
+      } catch {
+        if (active) setWeather(null);
+      }
+    };
+    loadWeather();
+    return () => { active = false; };
+  }, [Math.round((weatherLatitude ?? 0) * 100) / 100, Math.round((weatherLongitude ?? 0) * 100) / 100]);
+
+  useEffect(() => {
+    if (!selectedHub) {
+      setHubRoutes([]);
+      return;
+    }
+    let active = true;
+    setHubRoutesLoading(true);
+    supabase
+      .from('routes')
+      .select('id, name, start_point, end_point, transport_type')
+      .eq('hub_id', selectedHub.id)
+      .then(({ data, error }) => {
+        if (!active) return;
+        setHubRoutes(error ? [] : data || []);
+        setHubRoutesLoading(false);
+      });
+    return () => { active = false; };
+  }, [selectedHub]);
 
   const handleOpenDirections = (stop: HomeMapStop) => {
     const url = Platform.select({
@@ -517,13 +718,25 @@ export default function HomeScreen() {
           <WazeHomeMap
             userLocation={userLocation}
             userAvatarUrl={userProfile?.avatar_url}
-            stops={mapStops}
-            selectedStopId={selectedStopId}
+            stops={displayedStops}
+            hubs={displayedHubs}
+            journeyPath={activeJourney ? journeyPath : []}
+            journeyTransportType={activeJourney?.routes?.transport_type || null}
+            followUser={!!activeJourney}
+            focusLocation={!activeJourney && searchedLocation ? {
+              latitude: searchedLocation.latitude,
+              longitude: searchedLocation.longitude,
+              label: searchedLocation.name,
+            } : null}
+            selectedStopId={activeJourney
+              ? selectedStopId || journeyStopsForMap.find((stop) => stop.journeyStatus === 'current')?.id || journeyStopsForMap[0]?.id || null
+              : selectedStopId}
             onSelectStop={handleSelectStop}
+            onSelectHub={handleSelectHub}
             onViewportChange={handleViewportChange}
             recenterNonce={recenterNonce}
             focusStopNonce={focusStopNonce}
-            showAllPerimeters={showAllPerimeters}
+            showAllPerimeters={activeJourney ? false : showAllPerimeters}
           />
         </View>
 
@@ -597,7 +810,7 @@ export default function HomeScreen() {
                   Active Journey · {activeJourney.routes?.name || 'In Progress'}
                 </Text>
                 <Text style={styles.activeJourneySub}>
-                  Stop {activeJourney.current_stop_sequence || 0} of {activeJourney.stops?.length || 0} · Tap to open
+                  {journeyStopsForMap.find((stop) => stop.journeyStatus === 'current')?.name || 'En route'} · {journeyDistanceKm.toFixed(1)} km tracked
                 </Text>
               </View>
               <ChevronRight size={18} color="#ffffff" />
@@ -616,14 +829,16 @@ export default function HomeScreen() {
                 ]}
               />
               <Text style={[styles.legendText, { color: colors.text }]} numberOfLines={1}>
-                {isLocating
+                {searchedLocation
+                  ? `Showing stops near ${searchedLocation.name}`
+                  : isLocating
                   ? 'Finding your GPS location...'
                   : locationError
                   ? locationError
                   : stopsInsidePerimeterCount > 0
                   ? `${stopsInsidePerimeterCount} stop${stopsInsidePerimeterCount > 1 ? 's' : ''} inside ${STOP_PERIMETER_METERS}m start zone`
-                  : mapStops.length > 0
-                  ? `${mapStops.length} stops in view · Zoom out for more · ${STOP_PERIMETER_METERS}m start zone`
+                  : displayedStops.length > 0
+                  ? `${displayedStops.length} stops in view · Zoom out for more · ${STOP_PERIMETER_METERS}m start zone`
                   : isStopsLoading
                   ? 'Loading stops in area...'
                   : 'Zoom out or pan to discover stops'}
@@ -638,6 +853,15 @@ export default function HomeScreen() {
               )}
             </View>
           )}
+
+          {weather && (
+            <View style={[styles.weatherPill, { backgroundColor: surfaceBg, borderColor: colors.border }]}>
+              <CloudSun size={16} color={colors.primary} />
+              <Text style={[styles.weatherText, { color: colors.text }]}>
+                {weather.temperature}° · {weather.label} · feels {weather.apparentTemperature}°
+              </Text>
+            </View>
+          )}
         </View>
 
         {/* Right Floating Waze Map Controls */}
@@ -648,6 +872,19 @@ export default function HomeScreen() {
           ]}
           pointerEvents="box-none"
         >
+          <TouchableOpacity
+            style={[styles.mapControlBtn, { backgroundColor: surfaceBg, borderColor: colors.border }]}
+            onPress={() => Alert.alert(
+              'Map legend',
+              activeJourney
+                ? 'Orange pin: current route stop\nBlue pin: upcoming stop\nGray pin: passed stop\nTeal line: bus/taxi route routed along roads\nPink line: train route and railway indication\nYour marker follows your live phone location.'
+                : 'Blue pin: public transport stop\nPurple pin: transport hub — tap to see its routes\nOrange dot: searched location\nGreen ring: stop start zone\nPink line: rail indication\nOrange road: highway\nTraffic colors are off; the current map feed cannot show red-only traffic.'
+            )}
+            accessibilityLabel="Map legend information"
+          >
+            <Info size={20} color={colors.primary} />
+          </TouchableOpacity>
+
           <TouchableOpacity
             style={[styles.mapControlBtn, { backgroundColor: surfaceBg, borderColor: colors.border }]}
             onPress={() => setRecenterNonce((n) => n + 1)}
@@ -771,10 +1008,53 @@ export default function HomeScreen() {
           />
         )}
 
+        <Modal visible={!!selectedHub} transparent animationType="slide" onRequestClose={() => setSelectedHub(null)}>
+          <Pressable style={styles.hubModalBackdrop} onPress={() => setSelectedHub(null)}>
+            <Pressable style={[styles.hubModalCard, { backgroundColor: colors.card }]} onPress={() => {}}>
+              <View style={styles.hubModalHeader}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.hubModalEyebrow, { color: colors.primary }]}>TRANSPORT HUB</Text>
+                  <Text style={[styles.hubModalTitle, { color: colors.text }]}>{selectedHub?.name}</Text>
+                </View>
+                <TouchableOpacity onPress={() => setSelectedHub(null)} style={styles.hubModalClose}>
+                  <Text style={{ color: colors.text, fontSize: 22 }}>×</Text>
+                </TouchableOpacity>
+              </View>
+              {hubRoutesLoading ? (
+                <ActivityIndicator color={colors.primary} style={{ marginVertical: 24 }} />
+              ) : hubRoutes.length ? (
+                <ScrollView style={{ maxHeight: 300 }}>
+                  {hubRoutes.map((route) => (
+                    <TouchableOpacity
+                      key={route.id}
+                      style={[styles.hubRouteItem, { borderTopColor: colors.border }]}
+                      onPress={() => {
+                        setSelectedHub(null);
+                        router.push(`/route-details?routeId=${route.id}`);
+                      }}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.hubRouteTitle, { color: colors.text }]}>{route.name}</Text>
+                        <Text style={[styles.hubRouteSub, { color: colors.mutedText }]} numberOfLines={1}>
+                          {route.start_point || selectedHub?.name} → {route.end_point || 'Route destination'}
+                        </Text>
+                      </View>
+                      <ChevronRight size={18} color={colors.primary} />
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              ) : (
+                <Text style={[styles.hubRouteSub, { color: colors.mutedText, paddingVertical: 18 }]}>No routes are linked to this hub yet.</Text>
+              )}
+            </Pressable>
+          </Pressable>
+        </Modal>
+
         <SearchOverlay
           visible={isSearchOverlayVisible}
           onClose={() => setIsSearchOverlayVisible(false)}
           initialY={searchBarY}
+          onAddressSelected={handleAddressSelected}
         />
 
         <SimpleDebugPanel
@@ -923,6 +1203,22 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 6,
   },
+  weatherPill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.16,
+    shadowRadius: 8,
+    elevation: 6,
+  },
+  weatherText: { fontSize: 12, fontWeight: '700' },
   legendDot: {
     width: 9,
     height: 9,
@@ -962,6 +1258,25 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 7,
   },
+  hubModalBackdrop: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0,0,0,0.5)',
+  },
+  hubModalCard: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    paddingBottom: 32,
+  },
+  hubModalHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 12 },
+  hubModalEyebrow: { fontSize: 10, fontWeight: '800', letterSpacing: 1.5, marginBottom: 4 },
+  hubModalTitle: { fontSize: 21, fontWeight: '800' },
+  hubModalClose: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  hubRouteItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: 14, borderTopWidth: StyleSheet.hairlineWidth },
+  hubRouteTitle: { fontSize: 15, fontWeight: '700' },
+  hubRouteSub: { fontSize: 12, marginTop: 4 },
   bottomDock: {
     position: 'absolute',
     left: 0,

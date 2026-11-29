@@ -30,6 +30,14 @@ export interface HomeMapStop {
   waitingCount: number;
   isSuggested?: boolean;
   routeName?: string;
+  journeyStatus?: 'passed' | 'current' | 'upcoming';
+}
+
+export interface HomeMapHub {
+  id: string;
+  name: string;
+  latitude: number;
+  longitude: number;
 }
 
 export interface MapViewport {
@@ -45,8 +53,14 @@ export interface WazeHomeMapProps {
   userLocation: { lat: number; lng: number } | null;
   userAvatarUrl?: string | null;
   stops: HomeMapStop[];
+  hubs?: HomeMapHub[];
+  focusLocation?: { latitude: number; longitude: number; label?: string } | null;
+  journeyPath?: Array<{ latitude: number; longitude: number }>;
+  journeyTransportType?: string | null;
+  followUser?: boolean;
   selectedStopId: string | null;
   onSelectStop: (stopId: string) => void;
+  onSelectHub?: (hubId: string) => void;
   onViewportChange?: (viewport: MapViewport) => void;
   recenterNonce: number;
   focusStopNonce: number;
@@ -56,6 +70,8 @@ export interface WazeHomeMapProps {
 const UTHUTHO_TEAL = '#1ea2b1';
 const UTHUTHO_TEAL_DARK = '#157985';
 const READY_GREEN = '#10b981';
+const RAIL_PINK = '#d74da7';
+const HIGHWAY_ORANGE = '#f18f01';
 
 const WAZE_DARK_MAP_STYLE = [
   { elementType: 'geometry', stylers: [{ color: '#0d1417' }] },
@@ -113,12 +129,27 @@ const WAZE_DARK_MAP_STYLE = [
   {
     featureType: 'road.highway',
     elementType: 'geometry.fill',
-    stylers: [{ color: '#1b3d44' }],
+    stylers: [{ color: HIGHWAY_ORANGE }],
   },
   {
     featureType: 'road.highway',
     elementType: 'geometry.stroke',
-    stylers: [{ color: '#1ea2b1' }, { lightness: -35 }],
+    stylers: [{ color: HIGHWAY_ORANGE }, { lightness: -25 }],
+  },
+  {
+    featureType: 'transit.line',
+    elementType: 'geometry',
+    stylers: [{ color: RAIL_PINK }, { visibility: 'on' }],
+  },
+  {
+    featureType: 'transit.line',
+    elementType: 'geometry.fill',
+    stylers: [{ color: RAIL_PINK }, { visibility: 'on' }],
+  },
+  {
+    featureType: 'transit.line',
+    elementType: 'geometry.stroke',
+    stylers: [{ color: RAIL_PINK }, { visibility: 'on' }],
   },
   {
     featureType: 'transit.station',
@@ -172,12 +203,27 @@ const WAZE_LIGHT_MAP_STYLE = [
   {
     featureType: 'road.highway',
     elementType: 'geometry.fill',
-    stylers: [{ color: '#d8f0f3' }],
+    stylers: [{ color: HIGHWAY_ORANGE }],
   },
   {
     featureType: 'road.highway',
     elementType: 'geometry.stroke',
-    stylers: [{ color: '#1ea2b1' }, { lightness: 35 }],
+    stylers: [{ color: HIGHWAY_ORANGE }, { lightness: 10 }],
+  },
+  {
+    featureType: 'transit.line',
+    elementType: 'geometry',
+    stylers: [{ color: RAIL_PINK }, { visibility: 'on' }],
+  },
+  {
+    featureType: 'transit.line',
+    elementType: 'geometry.fill',
+    stylers: [{ color: RAIL_PINK }, { visibility: 'on' }],
+  },
+  {
+    featureType: 'transit.line',
+    elementType: 'geometry.stroke',
+    stylers: [{ color: RAIL_PINK }, { visibility: 'on' }],
   },
   {
     featureType: 'water',
@@ -208,9 +254,16 @@ function createStopPinSvg(options: {
   inside: boolean;
   waitingCount: number;
   isDark: boolean;
+  journeyStatus?: HomeMapStop['journeyStatus'];
 }): string {
-  const { selected, inside, waitingCount, isDark } = options;
-  const fill = inside ? READY_GREEN : UTHUTHO_TEAL;
+  const { selected, inside, waitingCount, isDark, journeyStatus } = options;
+  const fill = journeyStatus === 'current'
+    ? HIGHWAY_ORANGE
+    : journeyStatus === 'passed'
+      ? '#64748b'
+      : journeyStatus === 'upcoming'
+        ? UTHUTHO_TEAL
+        : inside ? READY_GREEN : UTHUTHO_TEAL;
   const stroke = selected ? '#ffffff' : isDark ? '#0d1417' : '#ffffff';
   const size = selected ? 44 : 34;
   const radius = selected ? 16 : 12;
@@ -232,14 +285,25 @@ function createStopPinSvg(options: {
   return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
 }
 
+function createHubPinSvg(): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="48" viewBox="0 0 40 48"><path d="M20 2C10 2 3 9 3 19c0 12 17 27 17 27s17-15 17-27C37 9 30 2 20 2z" fill="#7c3aed" stroke="#fff" stroke-width="3"/><circle cx="20" cy="19" r="7" fill="#fff"/><path d="M16 19h8M20 15v8" stroke="#7c3aed" stroke-width="2" stroke-linecap="round"/></svg>`;
+  return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
+}
+
 // ---------------------------------------------------------------------------
 // WEB GOOGLE MAPS IMPLEMENTATION (with automatic Leaflet fallback on auth err)
 // ---------------------------------------------------------------------------
 const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
   userLocation,
   stops,
+  hubs = [],
+  focusLocation,
+  journeyPath = [],
+  journeyTransportType,
+  followUser = false,
   selectedStopId,
   onSelectStop,
+  onSelectHub,
   onViewportChange,
   recenterNonce,
   focusStopNonce,
@@ -253,10 +317,19 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
   const userMarkerRef = useRef<any>(null);
   const userPulseCircleRef = useRef<any>(null);
   const stopOverlaysRef = useRef<Map<string, { marker: any; circle: any }>>(new Map());
+  const hubMarkersRef = useRef<Map<string, any>>(new Map());
+  const focusMarkerRef = useRef<any>(null);
   const walkingLineRef = useRef<any>(null);
+  const activeJourneyRouteRef = useRef<any>(null);
+  const lastFocusKeyRef = useRef<string | null>(null);
+  const journeyRouteRequestRef = useRef(0);
+  const lastJourneyFitKeyRef = useRef<string | null>(null);
+  const markerAnimationFrameRef = useRef<number | null>(null);
   const hasCenteredInitiallyRef = useRef(false);
   const onSelectStopRef = useRef(onSelectStop);
   onSelectStopRef.current = onSelectStop;
+  const propsOnSelectHubRef = useRef(onSelectHub);
+  propsOnSelectHubRef.current = onSelectHub;
   const onViewportChangeRef = useRef(onViewportChange);
   onViewportChangeRef.current = onViewportChange;
 
@@ -343,7 +416,9 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
     const gmaps = (window as any).google.maps;
     const initialCenter = userLocation
       ? { lat: userLocation.lat, lng: userLocation.lng }
-      : { lat: -33.9249, lng: 18.4241 };
+      : focusLocation
+        ? { lat: focusLocation.latitude, lng: focusLocation.longitude }
+        : { lat: -33.9249, lng: 18.4241 };
 
     const map = new gmaps.Map(mapContainerRef.current, {
       center: initialCenter,
@@ -378,7 +453,7 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
     });
 
     mapInstanceRef.current = map;
-  }, [mapsReady, useFallbackMap]);
+  }, [mapsReady, useFallbackMap, userLocation, focusLocation]);
 
   // Sync map theme when dark/light mode changes
   useEffect(() => {
@@ -426,25 +501,130 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
           zIndex: 1,
         });
       } else {
-        userMarkerRef.current.setPosition(pos);
+        if (markerAnimationFrameRef.current !== null) {
+          cancelAnimationFrame(markerAnimationFrameRef.current);
+          markerAnimationFrameRef.current = null;
+        }
+        const previous = userMarkerRef.current.getPosition?.();
+        if (followUser && previous) {
+          const from = { lat: previous.lat(), lng: previous.lng() };
+          const deltaKm = Math.hypot(pos.lat - from.lat, pos.lng - from.lng) * 111;
+          if (deltaKm > 0.002 && deltaKm < 2) {
+            const startedAt = Date.now();
+            const animate = () => {
+              const progress = Math.min(1, (Date.now() - startedAt) / 700);
+              const eased = 1 - Math.pow(1 - progress, 3);
+              const next = {
+                lat: from.lat + (pos.lat - from.lat) * eased,
+                lng: from.lng + (pos.lng - from.lng) * eased,
+              };
+              userMarkerRef.current?.setPosition(next);
+              userPulseCircleRef.current?.setCenter(next);
+              if (progress < 1) markerAnimationFrameRef.current = requestAnimationFrame(animate);
+              else markerAnimationFrameRef.current = null;
+            };
+            markerAnimationFrameRef.current = requestAnimationFrame(animate);
+          } else {
+            userMarkerRef.current.setPosition(pos);
+            userPulseCircleRef.current?.setCenter(pos);
+          }
+        } else {
+          userMarkerRef.current.setPosition(pos);
+          userPulseCircleRef.current?.setCenter(pos);
+        }
         userMarkerRef.current.setIcon({
           url: createUserPinSvg(isDark),
           scaledSize: new gmaps.Size(48, 48),
           anchor: new gmaps.Point(24, 24),
         });
-        userPulseCircleRef.current?.setCenter(pos);
       }
 
       if (!hasCenteredInitiallyRef.current) {
         hasCenteredInitiallyRef.current = true;
         map.panTo(pos);
         map.setZoom(15);
+      } else if (followUser) {
+        map.panTo(pos);
       }
     } catch (err) {
       console.warn('Google Maps user marker error, using fallback map:', err);
       setUseFallbackMap(true);
     }
-  }, [userLocation, mapsReady, isDark, useFallbackMap]);
+  }, [userLocation, mapsReady, isDark, useFallbackMap, followUser]);
+
+  useEffect(() => {
+    if (useFallbackMap || !mapsReady) return;
+    const map = mapInstanceRef.current;
+    const gmaps = (window as any).google?.maps;
+    if (!map || !gmaps) return;
+
+    const activeIds = new Set(hubs.map((hub) => hub.id));
+    hubMarkersRef.current.forEach((marker, id) => {
+      if (!activeIds.has(id)) {
+        marker.setMap(null);
+        hubMarkersRef.current.delete(id);
+      }
+    });
+    hubs.forEach((hub) => {
+      const position = { lat: hub.latitude, lng: hub.longitude };
+      let marker = hubMarkersRef.current.get(hub.id);
+      if (!marker) {
+        marker = new gmaps.Marker({
+          position,
+          map,
+          title: `${hub.name} hub`,
+          zIndex: 600,
+          icon: {
+            url: createHubPinSvg(),
+            scaledSize: new gmaps.Size(32, 40),
+            anchor: new gmaps.Point(16, 38),
+          },
+        });
+        marker.addListener('click', () => {
+          propsOnSelectHubRef.current?.(hub.id);
+        });
+        hubMarkersRef.current.set(hub.id, marker);
+      } else {
+        marker.setPosition(position);
+        marker.setMap(map);
+      }
+    });
+  }, [hubs, mapsReady, useFallbackMap]);
+
+  useEffect(() => {
+    if (useFallbackMap || !mapsReady || !focusLocation) return;
+    const map = mapInstanceRef.current;
+    const gmaps = (window as any).google?.maps;
+    if (!map || !gmaps) return;
+    const position = { lat: focusLocation.latitude, lng: focusLocation.longitude };
+    if (!focusMarkerRef.current) {
+      focusMarkerRef.current = new gmaps.Marker({
+        position,
+        map,
+        title: focusLocation.label || 'Selected location',
+        zIndex: 1100,
+        icon: {
+          path: gmaps.SymbolPath.CIRCLE,
+          scale: 9,
+          fillColor: HIGHWAY_ORANGE,
+          fillOpacity: 1,
+          strokeColor: '#ffffff',
+          strokeWeight: 3,
+        },
+      });
+    } else {
+      focusMarkerRef.current.setPosition(position);
+      focusMarkerRef.current.setTitle(focusLocation.label || 'Selected location');
+      focusMarkerRef.current.setMap(map);
+    }
+    const focusKey = `${focusLocation.latitude}:${focusLocation.longitude}`;
+    if (lastFocusKeyRef.current !== focusKey) {
+      lastFocusKeyRef.current = focusKey;
+      map.panTo(position);
+      map.setZoom(15);
+      hasCenteredInitiallyRef.current = true;
+    }
+  }, [focusLocation, mapsReady, useFallbackMap]);
 
   // Recenter on user request
   useEffect(() => {
@@ -507,6 +687,7 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
           inside: stop.isWithinPerimeter,
           waitingCount: stop.waitingCount,
           isDark,
+          journeyStatus: stop.journeyStatus,
         });
         const pinSize = isSelected ? 44 : 34;
 
@@ -587,11 +768,100 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
           zIndex: 80,
         });
       }
+
     } catch (err) {
       console.warn('Google Maps overlay error, switching to fallback map:', err);
       setUseFallbackMap(true);
     }
   }, [stops, selectedStopId, userLocation, showAllPerimeters, isDark, mapsReady, useFallbackMap]);
+
+  const journeyPathKey = journeyPath.map((point) => `${point.latitude},${point.longitude}`).join('|');
+  useEffect(() => {
+    if (useFallbackMap || !mapsReady) return;
+    const map = mapInstanceRef.current;
+    const gmaps = (window as any).google?.maps;
+    if (!map || !gmaps) return;
+    const requestId = ++journeyRouteRequestRef.current;
+    const path = journeyPath.map((point) => ({ lat: point.latitude, lng: point.longitude }));
+    if (path.length > 1 && journeyPathKey !== lastJourneyFitKeyRef.current) {
+      lastJourneyFitKeyRef.current = journeyPathKey;
+      const bounds = new gmaps.LatLngBounds();
+      path.forEach((point) => bounds.extend(point));
+      map.fitBounds(bounds, 72);
+      hasCenteredInitiallyRef.current = true;
+    } else if (path.length < 2) {
+      lastJourneyFitKeyRef.current = null;
+    }
+    if (activeJourneyRouteRef.current) activeJourneyRouteRef.current.setMap(null);
+    activeJourneyRouteRef.current = null;
+    if (path.length < 2) return;
+
+    const isTrain = (journeyTransportType || '').toLowerCase().includes('train');
+    const drawRoute = (points: any[]) => {
+      if (requestId !== journeyRouteRequestRef.current || points.length < 2) return;
+      activeJourneyRouteRef.current?.setMap(null);
+      activeJourneyRouteRef.current = new gmaps.Polyline({
+        map,
+        path: points,
+        geodesic: true,
+        strokeColor: isTrain ? RAIL_PINK : UTHUTHO_TEAL,
+        strokeOpacity: 0.94,
+        strokeWeight: isTrain ? 5 : 6,
+        zIndex: 70,
+      });
+    };
+    const requestFallbackRoadGeometry = () => {
+      const coordinateString = path.map((point) => `${point.lng},${point.lat}`).join(';');
+      fetch(`https://router.project-osrm.org/route/v1/driving/${coordinateString}?overview=full&geometries=geojson&steps=false`)
+        .then((response) => response.ok ? response.json() : Promise.reject(new Error('Road router unavailable')))
+        .then((result) => {
+          const coordinates = result?.routes?.[0]?.geometry?.coordinates;
+          if (coordinates?.length > 1) {
+            drawRoute(coordinates.map((point: number[]) => ({ lat: point[1], lng: point[0] })));
+          }
+        })
+        .catch(() => {
+          // Keep the map free of a misleading straight-line road route when road routing is unavailable.
+        });
+    };
+
+    if (isTrain) {
+      // Train journeys use station order and the map's pink transit-track styling, never car routing.
+      drawRoute(path);
+      return;
+    }
+
+    const service = new gmaps.DirectionsService();
+    const routedSegments: any[] = [];
+    let segmentStart = 0;
+    const requestNextSegment = () => {
+      if (requestId !== journeyRouteRequestRef.current) return;
+      if (segmentStart >= path.length - 1) {
+        drawRoute(routedSegments.length > 1 ? routedSegments : path);
+        return;
+      }
+      const segmentEnd = Math.min(segmentStart + 24, path.length - 1);
+      const waypoints = path.slice(segmentStart + 1, segmentEnd).map((location: any) => ({ location, stopover: true }));
+      service.route({
+        origin: path[segmentStart],
+        destination: path[segmentEnd],
+        waypoints,
+        optimizeWaypoints: false,
+        travelMode: gmaps.TravelMode.DRIVING,
+      }, (result: any, status: string) => {
+        if (status !== 'OK' || !result?.routes?.[0]?.overview_path?.length) {
+          requestFallbackRoadGeometry();
+          return;
+        }
+        const segment = result.routes[0].overview_path;
+        routedSegments.push(...(routedSegments.length ? segment.slice(1) : segment));
+        segmentStart = segmentEnd;
+        requestNextSegment();
+      });
+    };
+    requestNextSegment();
+    return () => { journeyRouteRequestRef.current += 1; };
+  }, [journeyPathKey, journeyTransportType, mapsReady, useFallbackMap]);
 
   if (useFallbackMap) {
     return (
@@ -599,8 +869,14 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
         <WazeLeafletMap
           userLocation={userLocation}
           stops={stops}
+          hubs={hubs}
+          focusLocation={focusLocation}
+          journeyPath={journeyPath}
+          journeyTransportType={journeyTransportType}
+          followUser={followUser}
           selectedStopId={selectedStopId}
           onSelectStop={onSelectStop}
+          onSelectHub={onSelectHub}
           onViewportChange={onViewportChange}
           recenterNonce={recenterNonce}
           focusStopNonce={focusStopNonce}
@@ -739,8 +1015,16 @@ function buildLeafletHtml(isDark: boolean): string {
     let userMarker = null;
     let userAccuracy = null;
     let walkingLine = null;
+    let journeyLine = null;
     let stopLayers = {};
+    let hubLayers = {};
+    let focusMarker = null;
     let hasInitialCenter = false;
+    let lastFocusKey = null;
+    let journeyRouteKey = '';
+    let journeyRouteRequest = 0;
+    let lastJourneyFitKey = '';
+    let userAnimationFrame = null;
 
     function postToHost(payload) {
       const msg = JSON.stringify(payload);
@@ -773,14 +1057,61 @@ function buildLeafletHtml(isDark: boolean): string {
             fillOpacity: 0.14
           }).addTo(map);
         } else {
-          userMarker.setLatLng(ll);
-          userAccuracy.setLatLng(ll);
+          if (userAnimationFrame !== null) cancelAnimationFrame(userAnimationFrame);
+          const previous = userMarker.getLatLng();
+          if (state.followUser) {
+            const startedAt = Date.now();
+            const animate = function() {
+              const progress = Math.min(1, (Date.now() - startedAt) / 650);
+              const eased = 1 - Math.pow(1 - progress, 3);
+              const next = [
+                previous.lat + (ll[0] - previous.lat) * eased,
+                previous.lng + (ll[1] - previous.lng) * eased
+              ];
+              userMarker.setLatLng(next);
+              userAccuracy.setLatLng(next);
+              if (progress < 1) userAnimationFrame = requestAnimationFrame(animate);
+              else userAnimationFrame = null;
+            };
+            userAnimationFrame = requestAnimationFrame(animate);
+            map.panTo(ll, { animate: true, duration: 0.65 });
+          } else {
+            userMarker.setLatLng(ll);
+            userAccuracy.setLatLng(ll);
+          }
         }
 
         if (!hasInitialCenter) {
           hasInitialCenter = true;
           map.setView(ll, 15, { animate: false });
+        } else if (state.followUser) {
+          map.panTo(ll, { animate: true, duration: 0.6 });
         }
+      }
+
+      if (state.focusLocation) {
+        const ll = [state.focusLocation.latitude, state.focusLocation.longitude];
+        if (!focusMarker) {
+          focusMarker = L.circleMarker(ll, {
+            radius: 9,
+            color: '#ffffff',
+            weight: 3,
+            fillColor: '${HIGHWAY_ORANGE}',
+            fillOpacity: 1
+          }).bindTooltip(state.focusLocation.label || 'Selected location').addTo(map);
+        } else {
+          focusMarker.setLatLng(ll);
+          focusMarker.setTooltipContent(state.focusLocation.label || 'Selected location');
+        }
+        const focusKey = state.focusLocation.latitude + ':' + state.focusLocation.longitude;
+        if (lastFocusKey !== focusKey) {
+          lastFocusKey = focusKey;
+          hasInitialCenter = true;
+          map.flyTo(ll, 15, { duration: 0.6 });
+        }
+      } else if (focusMarker) {
+        map.removeLayer(focusMarker);
+        focusMarker = null;
       }
 
       const activeIds = new Set();
@@ -788,7 +1119,10 @@ function buildLeafletHtml(isDark: boolean): string {
         activeIds.add(stop.id);
         const isSelected = stop.id === state.selectedStopId;
         const isInside = !!stop.isWithinPerimeter;
-        const color = isInside ? '${READY_GREEN}' : '${UTHUTHO_TEAL}';
+        const color = stop.journeyStatus === 'current' ? '${HIGHWAY_ORANGE}'
+          : stop.journeyStatus === 'passed' ? '#64748b'
+          : stop.journeyStatus === 'upcoming' ? '${UTHUTHO_TEAL}'
+          : isInside ? '${READY_GREEN}' : '${UTHUTHO_TEAL}';
         const size = isSelected ? 34 : 26;
         const border = isSelected ? '3px solid #ffffff' : '2px solid #ffffff';
         const showCircle = isSelected || isInside || (state.showAllPerimeters && index < 25);
@@ -852,6 +1186,73 @@ function buildLeafletHtml(isDark: boolean): string {
           delete stopLayers[id];
         }
       });
+
+      const activeHubIds = new Set((state.hubs || []).map((hub) => hub.id));
+      (state.hubs || []).forEach((hub) => {
+        const ll = [hub.latitude, hub.longitude];
+        if (!hubLayers[hub.id]) {
+          const icon = L.divIcon({
+            className: '',
+            html: '<div style="width:22px;height:22px;border-radius:50%;background:#7c3aed;border:3px solid #fff;box-shadow:0 2px 8px #0008;color:#fff;font:bold 13px sans-serif;display:flex;align-items:center;justify-content:center">H</div>',
+            iconSize: [28, 28],
+            iconAnchor: [14, 14]
+          });
+          hubLayers[hub.id] = L.marker(ll, { icon }).bindTooltip(hub.name + ' hub').addTo(map);
+          hubLayers[hub.id].on('click', function() {
+            postToHost({ type: 'selectHub', hubId: hub.id });
+          });
+        } else {
+          hubLayers[hub.id].setLatLng(ll);
+        }
+      });
+      Object.keys(hubLayers).forEach((id) => {
+        if (!activeHubIds.has(id)) {
+          map.removeLayer(hubLayers[id]);
+          delete hubLayers[id];
+        }
+      });
+
+      const routePoints = (state.journeyPath || []).map((point) => [point.latitude, point.longitude]);
+      const isTrainRoute = String(state.journeyTransportType || '').toLowerCase().indexOf('train') >= 0;
+      const routeKey = routePoints.map((point) => point.join(',')).join('|') + ':' + (state.journeyTransportType || '');
+      if (routeKey !== journeyRouteKey) {
+        journeyRouteKey = routeKey;
+        if (routePoints.length > 1 && routeKey !== lastJourneyFitKey) {
+          lastJourneyFitKey = routeKey;
+          map.fitBounds(L.latLngBounds(routePoints), { padding: [72, 72], maxZoom: 15 });
+          hasInitialCenter = true;
+        } else if (routePoints.length < 2) {
+          lastJourneyFitKey = '';
+        }
+        const requestId = ++journeyRouteRequest;
+        if (journeyLine) {
+          map.removeLayer(journeyLine);
+          journeyLine = null;
+        }
+        const showRoute = (latLngs) => {
+          if (requestId !== journeyRouteRequest || latLngs.length < 2) return;
+          journeyLine = L.polyline(latLngs, {
+            color: isTrainRoute ? '${RAIL_PINK}' : '${UTHUTHO_TEAL}',
+            weight: 5,
+            opacity: 0.92
+          }).addTo(map);
+        };
+        if (routePoints.length > 1 && isTrainRoute) {
+          // Do not route a train through roads: use the ordered stations and pink rail styling.
+          showRoute(routePoints);
+        } else if (routePoints.length > 1) {
+          const coordinateString = routePoints.map((point) => point[1] + ',' + point[0]).join(';');
+          fetch('https://router.project-osrm.org/route/v1/driving/' + coordinateString + '?overview=full&geometries=geojson&steps=false')
+            .then((response) => response.ok ? response.json() : Promise.reject(new Error('Road router unavailable')))
+            .then((result) => {
+              const geometry = result.routes && result.routes[0] && result.routes[0].geometry;
+              if (geometry && geometry.coordinates) {
+                showRoute(geometry.coordinates.map((point) => [point[1], point[0]]));
+              }
+            })
+            .catch(() => {});
+        }
+      }
 
       const selectedStop = (state.stops || []).find((s) => s.id === state.selectedStopId);
       if (state.userLocation && selectedStop) {
@@ -943,9 +1344,17 @@ function buildMobileGoogleHtml(apiKey: string, isDark: boolean): string {
     let userMarker = null;
     let userCircle = null;
     let walkingLine = null;
+    let journeyLine = null;
     let stopOverlays = {};
+    let hubMarkers = {};
+    let focusMarker = null;
     let hasCentered = false;
+    let lastFocusKey = null;
     let pendingState = null;
+    let journeyRouteKey = '';
+    let journeyRouteRequest = 0;
+    let lastJourneyFitKey = '';
+    let userAnimationFrame = null;
 
     function postToHost(payload) {
       if (window.ReactNativeWebView) {
@@ -962,8 +1371,11 @@ function buildMobileGoogleHtml(apiKey: string, isDark: boolean): string {
       return 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg);
     }
 
-    function makeStopSvg(selected, inside, waitingCount) {
-      const fill = inside ? '${READY_GREEN}' : '${UTHUTHO_TEAL}';
+    function makeStopSvg(selected, inside, waitingCount, journeyStatus) {
+      const fill = journeyStatus === 'current' ? '${HIGHWAY_ORANGE}'
+        : journeyStatus === 'passed' ? '#64748b'
+        : journeyStatus === 'upcoming' ? '${UTHUTHO_TEAL}'
+        : inside ? '${READY_GREEN}' : '${UTHUTHO_TEAL}';
       const size = selected ? 42 : 32;
       const r = selected ? 15 : 11;
       const badge = waitingCount > 0
@@ -977,6 +1389,74 @@ function buildMobileGoogleHtml(apiKey: string, isDark: boolean): string {
         '<circle cx="' + (size / 2) + '" cy="' + (size / 2) + '" r="4.5" fill="#ffffff"/>' +
         badge + '</svg>';
       return 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg);
+    }
+
+    function updateJourneyRoute(state) {
+      const points = (state.journeyPath || []).map(function(point) { return { lat: point.latitude, lng: point.longitude }; });
+      const key = points.map(function(point) { return point.lat + ',' + point.lng; }).join('|') + ':' + (state.journeyTransportType || '');
+      if (key === journeyRouteKey) return;
+      journeyRouteKey = key;
+      if (points.length > 1 && key !== lastJourneyFitKey) {
+        lastJourneyFitKey = key;
+        const bounds = new google.maps.LatLngBounds();
+        points.forEach(function(point) { bounds.extend(point); });
+        map.fitBounds(bounds, 72);
+        hasCentered = true;
+      } else if (points.length < 2) {
+        lastJourneyFitKey = '';
+      }
+      const requestId = ++journeyRouteRequest;
+      if (journeyLine) journeyLine.setMap(null);
+      journeyLine = null;
+      if (points.length < 2) return;
+
+      const isTrain = String(state.journeyTransportType || '').toLowerCase().indexOf('train') >= 0;
+      const draw = function(path) {
+        if (requestId !== journeyRouteRequest || !path || path.length < 2) return;
+        if (journeyLine) journeyLine.setMap(null);
+        journeyLine = new google.maps.Polyline({
+          map: map,
+          path: path,
+          geodesic: true,
+          strokeColor: isTrain ? '${RAIL_PINK}' : '${UTHUTHO_TEAL}',
+          strokeOpacity: 0.94,
+          strokeWeight: isTrain ? 5 : 6,
+          zIndex: 70
+        });
+      };
+      if (isTrain) {
+        draw(points);
+        return;
+      }
+
+      const service = new google.maps.DirectionsService();
+      const routed = [];
+      let start = 0;
+      const next = function() {
+        if (requestId !== journeyRouteRequest) return;
+        if (start >= points.length - 1) {
+          draw(routed.length > 1 ? routed : points);
+          return;
+        }
+        const end = Math.min(start + 24, points.length - 1);
+        service.route({
+          origin: points[start],
+          destination: points[end],
+          waypoints: points.slice(start + 1, end).map(function(location) { return { location: location, stopover: true }; }),
+          optimizeWaypoints: false,
+          travelMode: google.maps.TravelMode.DRIVING
+        }, function(result, status) {
+          if (status !== 'OK' || !result.routes || !result.routes[0] || !result.routes[0].overview_path) {
+            draw(points);
+            return;
+          }
+          const segment = result.routes[0].overview_path;
+          routed.push.apply(routed, routed.length ? segment.slice(1) : segment);
+          start = end;
+          next();
+        });
+      };
+      next();
     }
 
     function initMap() {
@@ -1044,14 +1524,65 @@ function buildMobileGoogleHtml(apiKey: string, isDark: boolean): string {
             clickable: false
           });
         } else {
-          userMarker.setPosition(pos);
-          userCircle.setCenter(pos);
+          if (userAnimationFrame !== null) cancelAnimationFrame(userAnimationFrame);
+          const previous = userMarker.getPosition();
+          const from = { lat: previous.lat(), lng: previous.lng() };
+          const startedAt = Date.now();
+          const animate = function() {
+            const progress = Math.min(1, (Date.now() - startedAt) / 650);
+            const eased = 1 - Math.pow(1 - progress, 3);
+            const next = {
+              lat: from.lat + (pos.lat - from.lat) * eased,
+              lng: from.lng + (pos.lng - from.lng) * eased
+            };
+            userMarker.setPosition(next);
+            userCircle.setCenter(next);
+            if (progress < 1) userAnimationFrame = requestAnimationFrame(animate);
+            else userAnimationFrame = null;
+          };
+          userAnimationFrame = requestAnimationFrame(animate);
+          if (state.followUser) map.panTo(pos);
         }
         if (!hasCentered) {
           hasCentered = true;
           map.panTo(pos);
           map.setZoom(15);
+        } else if (state.followUser) {
+          map.panTo(pos);
         }
+      }
+
+      if (state.focusLocation) {
+        const pos = { lat: state.focusLocation.latitude, lng: state.focusLocation.longitude };
+        if (!focusMarker) {
+          focusMarker = new google.maps.Marker({
+            position: pos,
+            map: map,
+            title: state.focusLocation.label || 'Selected location',
+            zIndex: 1100,
+            icon: {
+              path: google.maps.SymbolPath.CIRCLE,
+              scale: 9,
+              fillColor: '${HIGHWAY_ORANGE}',
+              fillOpacity: 1,
+              strokeColor: '#ffffff',
+              strokeWeight: 3
+            }
+          });
+        } else {
+          focusMarker.setPosition(pos);
+          focusMarker.setTitle(state.focusLocation.label || 'Selected location');
+        }
+        const focusKey = state.focusLocation.latitude + ':' + state.focusLocation.longitude;
+        if (lastFocusKey !== focusKey) {
+          lastFocusKey = focusKey;
+          hasCentered = true;
+          map.panTo(pos);
+          map.setZoom(15);
+        }
+      } else if (focusMarker) {
+        focusMarker.setMap(null);
+        focusMarker = null;
       }
 
       const activeIds = new Set();
@@ -1066,7 +1597,7 @@ function buildMobileGoogleHtml(apiKey: string, isDark: boolean): string {
         if (stopOverlays[stop.id]) {
           stopOverlays[stop.id].marker.setPosition({ lat: stop.latitude, lng: stop.longitude });
           stopOverlays[stop.id].marker.setIcon({
-            url: makeStopSvg(isSelected, isInside, stop.waitingCount),
+            url: makeStopSvg(isSelected, isInside, stop.waitingCount, stop.journeyStatus),
             scaledSize: new google.maps.Size(size, size + 8),
             anchor: new google.maps.Point(size / 2, size / 2 + 4)
           });
@@ -1085,7 +1616,7 @@ function buildMobileGoogleHtml(apiKey: string, isDark: boolean): string {
             map: map,
             zIndex: isSelected ? 900 : isInside ? 700 : 500,
             icon: {
-              url: makeStopSvg(isSelected, isInside, stop.waitingCount),
+              url: makeStopSvg(isSelected, isInside, stop.waitingCount, stop.journeyStatus),
               scaledSize: new google.maps.Size(size, size + 8),
               anchor: new google.maps.Point(size / 2, size / 2 + 4)
             }
@@ -1116,6 +1647,41 @@ function buildMobileGoogleHtml(apiKey: string, isDark: boolean): string {
           delete stopOverlays[id];
         }
       });
+
+      const activeHubIds = new Set((state.hubs || []).map((hub) => hub.id));
+      (state.hubs || []).forEach((hub) => {
+        const pos = { lat: hub.latitude, lng: hub.longitude };
+        if (!hubMarkers[hub.id]) {
+          hubMarkers[hub.id] = new google.maps.Marker({
+            position: pos,
+            map: map,
+            title: hub.name + ' hub',
+            zIndex: 600,
+            icon: {
+              path: google.maps.SymbolPath.CIRCLE,
+              scale: 8,
+              fillColor: '#7c3aed',
+              fillOpacity: 1,
+              strokeColor: '#ffffff',
+              strokeWeight: 2
+            }
+          });
+          hubMarkers[hub.id].addListener('click', function() {
+            postToHost({ type: 'selectHub', hubId: hub.id });
+          });
+        } else {
+          hubMarkers[hub.id].setPosition(pos);
+          hubMarkers[hub.id].setMap(map);
+        }
+      });
+      Object.keys(hubMarkers).forEach((id) => {
+        if (!activeHubIds.has(id)) {
+          hubMarkers[id].setMap(null);
+          delete hubMarkers[id];
+        }
+      });
+
+      updateJourneyRoute(state);
 
       const selectedStop = (state.stops || []).find((s) => s.id === state.selectedStopId);
       if (state.userLocation && selectedStop) {
@@ -1166,8 +1732,14 @@ function buildMobileGoogleHtml(apiKey: string, isDark: boolean): string {
 const WazeLeafletMap: React.FC<WazeHomeMapProps> = ({
   userLocation,
   stops,
+  hubs = [],
+  focusLocation,
+  journeyPath = [],
+  journeyTransportType,
+  followUser = false,
   selectedStopId,
   onSelectStop,
+  onSelectHub,
   onViewportChange,
   recenterNonce,
   focusStopNonce,
@@ -1179,6 +1751,8 @@ const WazeLeafletMap: React.FC<WazeHomeMapProps> = ({
   const [ready, setReady] = useState(false);
   const onViewportChangeRef = useRef(onViewportChange);
   onViewportChangeRef.current = onViewportChange;
+  const onSelectHubRef = useRef(onSelectHub);
+  onSelectHubRef.current = onSelectHub;
 
   const apiKey = getHomeMapApiKey();
   const html = useMemo(() => {
@@ -1202,6 +1776,8 @@ const WazeLeafletMap: React.FC<WazeHomeMapProps> = ({
           setReady(true);
         } else if (data?.type === 'selectStop' && data.stopId) {
           onSelectStop(data.stopId);
+        } else if (data?.type === 'selectHub' && data.hubId) {
+          onSelectHubRef.current?.(data.hubId);
         } else if (data?.type === 'viewport' && data.viewport) {
           onViewportChangeRef.current?.(data.viewport);
         }
@@ -1219,6 +1795,11 @@ const WazeLeafletMap: React.FC<WazeHomeMapProps> = ({
     const payload = JSON.stringify({
       userLocation,
       stops,
+      hubs,
+      focusLocation,
+      journeyPath,
+      journeyTransportType,
+      followUser,
       selectedStopId,
       showAllPerimeters,
     });
@@ -1228,13 +1809,18 @@ const WazeLeafletMap: React.FC<WazeHomeMapProps> = ({
       iframeRef.current?.contentWindow?.updateMapState?.({
         userLocation,
         stops,
+        hubs,
+        focusLocation,
+        journeyPath,
+        journeyTransportType,
+        followUser,
         selectedStopId,
         showAllPerimeters,
       });
     } else {
       webViewRef.current?.injectJavaScript(script);
     }
-  }, [ready, userLocation, stops, selectedStopId, showAllPerimeters]);
+  }, [ready, userLocation, stops, hubs, focusLocation, journeyPath, journeyTransportType, followUser, selectedStopId, showAllPerimeters]);
 
   useEffect(() => {
     if (!ready || recenterNonce === 0 || !userLocation) return;
@@ -1300,6 +1886,8 @@ const WazeLeafletMap: React.FC<WazeHomeMapProps> = ({
               setReady(true);
             } else if (data?.type === 'selectStop' && data.stopId) {
               onSelectStop(data.stopId);
+            } else if (data?.type === 'selectHub' && data.hubId) {
+              onSelectHubRef.current?.(data.hubId);
             } else if (data?.type === 'viewport' && data.viewport) {
               onViewportChangeRef.current?.(data.viewport);
             }

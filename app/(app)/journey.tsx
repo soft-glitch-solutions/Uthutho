@@ -10,16 +10,14 @@ import {
   TouchableOpacity,
   Animated,
   Image,
-  Pressable,
-  Easing,
-  Dimensions
 } from 'react-native';
 import { useRef } from 'react';
 import { useTheme } from '@/context/ThemeContext';
-import { Menu, User, ArrowLeft } from 'lucide-react-native';
+import { User, ArrowLeft } from 'lucide-react-native';
 import { useRouter, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { supabase } from '@/lib/supabase';
 
 import { useJourneyContext } from '@/context/JourneyContext';
 import { JourneySkeleton } from '@/components/journey/JourneySkeleton';
@@ -32,8 +30,6 @@ import { useJourneyData } from '@/components/journey/hooks/useJourneyData';
 import { useJourneyActions } from '@/components/journey/hooks/useJourneyActions';
 import { useLocationUpdates } from '@/components/journey/hooks/useLocationUpdates';
 import { useChat } from '@/components/journey/hooks/useChat';
-
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 // Premium Header Component
 const PremiumHeader = ({ onBack, onProfile, userProfile }: any) => {
@@ -67,6 +63,8 @@ export default function JourneyScreen() {
   const [isProcessingArrival, setIsProcessingArrival] = useState(false);
 
   const journeyData = useJourneyData();
+  const journeyDataRef = useRef(journeyData);
+  journeyDataRef.current = journeyData;
   const {
     locationPermission,
     setLocationPermission,
@@ -108,6 +106,7 @@ export default function JourneyScreen() {
   const { userProfile } = journeyData;
   const fadeAnim = useRef(new Animated.Value(0)).current;
 
+
   useEffect(() => {
     Animated.timing(fadeAnim, {
       toValue: 1,
@@ -123,6 +122,26 @@ export default function JourneyScreen() {
       return () => { if (unsubscribe) unsubscribe(); };
     }
   }, [activeJourney]);
+
+  useEffect(() => {
+    if (!activeJourney?.id) return;
+    const channel = supabase
+      .channel(`journey-map-live-${activeJourney.id}`)
+      .on('postgres_changes', {
+        event: 'UPDATE', schema: 'public', table: 'journeys', filter: `id=eq.${activeJourney.id}`,
+      }, () => {
+        journeyDataRef.current.refreshActiveJourney?.();
+        journeyDataRef.current.loadJourneyStops();
+      })
+      .on('postgres_changes', {
+        event: '*', schema: 'public', table: 'stop_waiting', filter: `journey_id=eq.${activeJourney.id}`,
+      }, () => {
+        journeyDataRef.current.loadOtherPassengers();
+        journeyDataRef.current.loadJourneyStops();
+      })
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  }, [activeJourney?.id]);
 
   const handleStopPress = (stop: JourneyStop) => {
     setSelectedStop(stop);

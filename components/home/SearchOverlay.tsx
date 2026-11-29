@@ -73,6 +73,7 @@ interface SearchOverlayProps {
   visible: boolean;
   onClose: () => void;
   initialY?: number;
+  onAddressSelected?: (address: { latitude: number; longitude: number; name: string; fullAddress: string }) => void;
 }
 
 export interface SearchResult {
@@ -351,7 +352,7 @@ const RecentSearchItem = ({
   );
 };
 
-const SearchOverlay = ({ visible, onClose, initialY = 160 }: SearchOverlayProps) => {
+const SearchOverlay = ({ visible, onClose, initialY = 160, onAddressSelected }: SearchOverlayProps) => {
   const router = useRouter();
   const { colors } = useTheme();
   const [searchQuery, setSearchQuery] = useState('');
@@ -550,6 +551,12 @@ const SearchOverlay = ({ visible, onClose, initialY = 160 }: SearchOverlayProps)
 
   const navigateToSearchResults = (latitude: number, longitude: number, name: string, fullAddress: string) => {
     console.log('🚀 Navigating to search results:', { latitude, longitude, name, fullAddress });
+
+    if (onAddressSelected) {
+      onAddressSelected({ latitude, longitude, name, fullAddress });
+      handleClose();
+      return;
+    }
 
     handleClose();
 
@@ -972,7 +979,14 @@ const SearchOverlay = ({ visible, onClose, initialY = 160 }: SearchOverlayProps)
           minCharsToFetch={2}
           languageCode="en"
           includedRegionCodes={[SOUTH_AFRICA_REGION_CODE]}
-          locationBias={SOUTH_AFRICA_BIAS}
+          locationBias={{
+            circle: {
+              center: userLocation
+                ? { latitude: userLocation.latitude, longitude: userLocation.longitude }
+                : SOUTH_AFRICA_BIAS.circle.center,
+              radius: userLocation ? 30000 : SOUTH_AFRICA_BIAS.circle.radius,
+            },
+          }}
           types={['geocode', 'establishment']}
           enableDebug={__DEV__}
           onFocus={() => setIsSearchFocused(true)}

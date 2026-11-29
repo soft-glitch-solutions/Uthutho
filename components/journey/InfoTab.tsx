@@ -56,8 +56,17 @@ const TEXT_MID = '#999';
 
 const { width: SW } = Dimensions.get('window');
 
-function getTransportLabel(type: string) {
-  switch ((type || '').toLowerCase()) {
+function normalizeTransportType(type: unknown): string {
+  if (typeof type === 'string') return type.trim().toLowerCase();
+  if (type && typeof type === 'object') {
+    const value = (type as any).transport_type ?? (type as any).name ?? '';
+    return typeof value === 'string' ? value.trim().toLowerCase() : '';
+  }
+  return '';
+}
+
+function getTransportLabel(type: unknown) {
+  switch (normalizeTransportType(type)) {
     case 'train': return 'Train';
     case 'bus': return 'Bus';
     case 'minibus': return 'Minibus';
@@ -65,8 +74,8 @@ function getTransportLabel(type: string) {
   }
 }
 
-function getSeatCapacity(type: string) {
-  switch ((type || '').toLowerCase()) {
+function getSeatCapacity(type: unknown) {
+  switch (normalizeTransportType(type)) {
     case 'train': return 200;
     case 'bus': return 60;
     case 'minibus': return 18;
@@ -74,8 +83,8 @@ function getSeatCapacity(type: string) {
   }
 }
 
-function getTransportIcon(type: string, size: number, color: string) {
-  switch ((type || '').toLowerCase()) {
+function getTransportIcon(type: unknown, size: number, color: string) {
+  switch (normalizeTransportType(type)) {
     case 'train': return <Train size={size} color={color} />;
     case 'bus':
     case 'minibus': return <Bus size={size} color={color} />;
@@ -219,7 +228,7 @@ export const InfoTab: React.FC<InfoTabProps> = ({
         <View style={styles.routeCard}>
           <View style={styles.routeCardTop}>
             <View style={styles.transportBadge}>
-              {getTransportIcon(13, BRAND, 13)}
+              {getTransportIcon(transportType, 13, BRAND)}
               <Text style={styles.transportBadgeText}>
                 {getTransportLabel(transportType)} · {totalSeats} seats
               </Text>

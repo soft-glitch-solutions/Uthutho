@@ -27,6 +27,8 @@ import {
 import { supabase } from '@/lib/supabase';
 import { useTheme } from '@/context/ThemeContext';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import WazeHomeMap, { HomeMapHub, HomeMapStop } from '@/components/home/WazeHomeMap';
+import { reverseGeocode } from '@/services/addressAutocomplete';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const isDesktop = SCREEN_WIDTH >= 1024;
@@ -97,6 +99,7 @@ export default function SearchResultsScreen() {
 
   const [loading, setLoading] = useState(true);
   const [nearbyStops, setNearbyStops] = useState<NearbyStop[]>([]);
+  const [nearbyHubs, setNearbyHubs] = useState<HomeMapHub[]>([]);
   const [addressName, setAddressName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const scrollY = useRef(new Animated.Value(0)).current;
@@ -174,32 +177,6 @@ export default function SearchResultsScreen() {
     }
   };
 
-  const getAddressFromCoords = async (lat: number, lng: number) => {
-    try {
-      const response = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`,
-        {
-          headers: {
-            'Accept-Language': 'en',
-            'User-Agent': 'UthuthoApp/1.0'
-          }
-        }
-      );
-      const data = await response.json();
-      // Get a clean address without coordinates
-      if (data.address) {
-        const parts = [];
-        if (data.address.road) parts.push(data.address.road);
-        if (data.address.suburb) parts.push(data.address.suburb);
-        if (data.address.city || data.address.town) parts.push(data.address.city || data.address.town);
-        if (parts.length > 0) return parts.join(', ');
-      }
-      return data.display_name?.split(',')[0] || 'Selected Location';
-    } catch (error) {
-      return 'Selected Location';
-    }
-  };
-
   useEffect(() => {
     const loadSearchResults = async () => {
       setLoading(true);
@@ -212,16 +189,34 @@ export default function SearchResultsScreen() {
           address = decodeURIComponent(address);
         } catch (e) { }
 
-        if (!isNaN(addressLat) && !isNaN(addressLng) && addressLat && addressLng) {
+        if (Number.isFinite(addressLat) && Number.isFinite(addressLng)) {
           if (address === 'Selected Location') {
-            const detailedAddress = await getAddressFromCoords(addressLat, addressLng);
-            setAddressName(detailedAddress);
+            const place = await reverseGeocode(addressLat, addressLng);
+            setAddressName(place?.label ? `${place.label}${place.address ? `, ${place.address}` : ''}` : address);
           } else {
             setAddressName(address);
           }
 
-          const nearby = await findNearbyStopsWithRoutes(addressLat, addressLng);
+          const [nearby, hubsResult] = await Promise.all([
+            findNearbyStopsWithRoutes(addressLat, addressLng),
+            supabase
+              .from('hubs')
+              .select('id, name, latitude, longitude')
+              .gte('latitude', addressLat - 0.1)
+              .lte('latitude', addressLat + 0.1)
+              .gte('longitude', addressLng - 0.1)
+              .lte('longitude', addressLng + 0.1)
+              .limit(40),
+          ]);
           setNearbyStops(nearby);
+          setNearbyHubs((hubsResult.data || []).filter((hub: any) =>
+            Number.isFinite(Number(hub.latitude)) && Number.isFinite(Number(hub.longitude))
+          ).map((hub: any) => ({
+            id: hub.id,
+            name: hub.name || 'Transport hub',
+            latitude: Number(hub.latitude),
+            longitude: Number(hub.longitude),
+          })));
         } else {
           setError('Invalid location');
         }
@@ -233,7 +228,7 @@ export default function SearchResultsScreen() {
       }
     };
 
-    if (!isNaN(addressLat) && !isNaN(addressLng)) {
+    if (Number.isFinite(addressLat) && Number.isFinite(addressLng)) {
       loadSearchResults();
     } else {
       setLoading(false);
@@ -275,6 +270,34 @@ export default function SearchResultsScreen() {
     router.push(`/route-details?routeId=${routeId}`);
   };
 
+  const searchAreaStops: HomeMapStop[] = nearbyStops.map(({ stop, distance }) => ({
+    id: stop.id,
+    name: stop.name,
+    latitude: Number(stop.latitude),
+    longitude: Number(stop.longitude),
+    distanceKm: distance,
+    distanceMeters: Math.round(distance * 1000),
+    walkingMinutes: Math.max(1, Math.round(distance / 0.0833)),
+    isWithinPerimeter: false,
+    waitingCount: 0,
+  }));
+
+  const searchAreaMap = Number.isFinite(addressLat) && Number.isFinite(addressLng) ? (
+    <View style={{ height: 300, borderRadius: 16, overflow: 'hidden', marginBottom: 20 }}>
+      <WazeHomeMap
+        userLocation={null}
+        focusLocation={{ latitude: addressLat, longitude: addressLng, label: addressName || 'Selected location' }}
+        stops={searchAreaStops}
+        hubs={nearbyHubs}
+        selectedStopId={null}
+        onSelectStop={handleStopPress}
+        recenterNonce={0}
+        focusStopNonce={0}
+        showAllPerimeters={false}
+      />
+    </View>
+  ) : null;
+
   if (loading) {
     return <SkeletonLoader colors={colors} />;
   }
@@ -306,6 +329,8 @@ export default function SearchResultsScreen() {
                   <Text style={[styles.locationNameDesktop, { color: colors.text }]}>{addressName}</Text>
                 </View>
               </View>
+
+              {searchAreaMap}
 
               <View style={styles.summaryCardDesktop}>
                 <Text style={[styles.summaryCountDesktop, { color: colors.primary }]}>
@@ -420,6 +445,8 @@ export default function SearchResultsScreen() {
                 <Text style={[styles.locationName, { color: colors.text }]}>{addressName}</Text>
               </View>
             </View>
+
+            {searchAreaMap}
 
             {/* Results Summary */}
             <View style={styles.summarySection}>

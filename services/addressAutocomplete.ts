@@ -50,6 +50,12 @@ const loadGoogleMapsAPI = (): Promise<void> => {
     return Promise.resolve();
   }
 
+  // The home map loads Maps JS with Places; reuse it instead of requiring a second key/script.
+  if ((window as any).google?.maps?.places) {
+    googleMapsLoaded = true;
+    return Promise.resolve();
+  }
+
   // If already loaded
   if (googleMapsLoaded && window.google) {
     return Promise.resolve();
@@ -147,6 +153,12 @@ export async function searchAddresses(
           componentRestrictions: { country: options?.countryCode || 'za' },
           types: ['geocode', 'establishment'],
         };
+        if (Number.isFinite(options?.userLat) && Number.isFinite(options?.userLon)) {
+          request.locationBias = {
+            center: { lat: options!.userLat, lng: options!.userLon },
+            radius: 50000,
+          };
+        }
 
         autocompleteService.getPlacePredictions(request, (predictions: any[], status: string) => {
           if (status !== 'OK' || !predictions || predictions.length === 0) {
@@ -209,18 +221,16 @@ export async function searchAddresses(
       }
 
       const params = new URLSearchParams({
-        query: trimmed,
+        input: trimmed,
         key: apiKey,
-        region: options?.countryCode || 'za',
+        components: `country:${options?.countryCode || 'za'}`,
       });
-
       if (options?.userLat && options?.userLon) {
         params.append('location', `${options.userLat},${options.userLon}`);
         params.append('radius', '50000');
       }
 
-      const url = `https://maps.googleapis.com/maps/api/place/textsearch/json?${params.toString()}`;
-      const response = await fetch(url);
+      const response = await fetch(`https://maps.googleapis.com/maps/api/place/autocomplete/json?${params.toString()}`);
       const data = await response.json();
 
       if (data.status !== 'OK' && data.status !== 'ZERO_RESULTS') {
@@ -228,33 +238,46 @@ export async function searchAddresses(
         return [];
       }
 
-      let results = data.results.slice(0, limit).map((item: any) => {
-        const addressParts = item.formatted_address ? item.formatted_address.split(', ') : [];
-        const label = item.name || addressParts[0] || '';
-        const address = addressParts.length > 1 ? addressParts.slice(1).join(', ') : item.formatted_address || '';
+      const predictions = (data.predictions || []).slice(0, limit);
+      const results = await Promise.all(predictions.map(async (prediction: any): Promise<AddressSuggestion | null> => {
+        const detailsParams = new URLSearchParams({
+          place_id: prediction.place_id,
+          key: apiKey,
+        });
+        try {
+          const detailsResponse = await fetch(`https://maps.googleapis.com/maps/api/place/details/json?${detailsParams.toString()}`);
+          const detailsData = await detailsResponse.json();
+          const place = detailsData.result;
+          if (detailsData.status !== 'OK' || !place?.geometry?.location) return null;
 
-        return {
-          id: item.place_id,
-          label,
-          address,
-          city: '',
-          latitude: item.geometry.location.lat,
-          longitude: item.geometry.location.lng,
-          type: 'address' as const,
-          distance: options?.userLat && options?.userLon ? calculateDistance(
-            options.userLat,
-            options.userLon,
-            item.geometry.location.lat,
-            item.geometry.location.lng
-          ) : undefined,
-        };
-      });
+          const lat = place.geometry.location.lat;
+          const lng = place.geometry.location.lng;
+          const description = prediction.description || place.formatted_address || '';
+          const secondary = prediction.structured_formatting?.secondary_text || description;
+          return {
+            id: prediction.place_id,
+            label: prediction.structured_formatting?.main_text || place.name || description.split(',')[0],
+            address: secondary,
+            city: '',
+            latitude: lat,
+            longitude: lng,
+            type: 'address',
+            distance: Number.isFinite(options?.userLat) && Number.isFinite(options?.userLon)
+              ? calculateDistance(options!.userLat!, options!.userLon!, lat, lng)
+              : undefined,
+          };
+        } catch {
+          return null;
+        }
+      }));
+
+      const validResults = results.filter((result): result is AddressSuggestion => result !== null);
 
       if (options?.userLat && options?.userLon) {
-        results.sort((a, b) => (a.distance || Infinity) - (b.distance || Infinity));
+        validResults.sort((a, b) => (a.distance || Infinity) - (b.distance || Infinity));
       }
 
-      return results;
+      return validResults;
     }
   } catch (error) {
     console.error('Address search error:', error);
