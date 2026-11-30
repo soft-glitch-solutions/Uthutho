@@ -174,6 +174,7 @@ export default function HomeScreen() {
   const [rawHubs, setRawHubs] = useState<HomeMapHub[]>([]);
   const [waitingCounts, setWaitingCounts] = useState<Record<string, number>>({});
   const [isStopsLoading, setIsStopsLoading] = useState(true);
+  const [viewport, setViewport] = useState<MapViewport | null>(null);
   const viewportRef = useRef<MapViewport | null>(null);
   const stopsCacheRef = useRef<Map<string, any>>(new Map());
   const hubsCacheRef = useRef<Map<string, HomeMapHub>>(new Map());
@@ -555,12 +556,13 @@ export default function HomeScreen() {
     let active = true;
     setJourneyFeedbackLoading(true);
     setJourneyFeedbackError(false);
-    supabase
-      .from('journey_feedback')
-      .select('topic')
-      .eq('journey_id', activeJourney.id)
-      .eq('user_id', journeyData.currentUserId)
-      .then(({ data, error }) => {
+    void (async () => {
+      try {
+        const { data, error } = await supabase
+          .from('journey_feedback')
+          .select('topic')
+          .eq('journey_id', activeJourney.id)
+          .eq('user_id', journeyData.currentUserId);
         if (error) throw error;
         if (active) {
           setAnsweredJourneyFeedback(
@@ -573,14 +575,13 @@ export default function HomeScreen() {
               )
           );
         }
-      })
-      .catch((error) => {
+      } catch (error) {
         console.error('Error loading journey check-ins:', error);
         if (active) setJourneyFeedbackError(true);
-      })
-      .finally(() => {
+      } finally {
         if (active) setJourneyFeedbackLoading(false);
-      });
+      }
+    })();
 
     return () => {
       active = false;
@@ -744,9 +745,10 @@ export default function HomeScreen() {
 
     let active = true;
     setStopSafetySummary(null);
-    supabase
-      .rpc('get_stop_safety_summary', { target_stop_id: safetyCheckStopId })
-      .then(({ data, error }) => {
+    void (async () => {
+      try {
+        const { data, error } = await supabase
+          .rpc('get_stop_safety_summary', { target_stop_id: safetyCheckStopId });
         if (error) throw error;
         const row = Array.isArray(data) ? data[0] : data;
         if (!active || !row) return;
@@ -755,11 +757,11 @@ export default function HomeScreen() {
           safeCount: Number(row.safe_count) || 0,
           concernCount: Number(row.concern_count) || 0,
         });
-      })
-      .catch((error) => {
+      } catch (error) {
         console.error('Error loading stop safety reports:', error);
         if (active) setStopSafetySummary(null);
-      });
+      }
+    })();
 
     return () => {
       active = false;
@@ -783,6 +785,7 @@ export default function HomeScreen() {
     (nextViewport: MapViewport) => {
       if (activeJourney?.id) return;
       viewportRef.current = nextViewport;
+      setViewport(nextViewport);
       if (viewportFetchTimerRef.current) {
         clearTimeout(viewportFetchTimerRef.current);
       }

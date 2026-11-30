@@ -105,7 +105,10 @@ export function useJourneyActions(
         if (stopResult.error) {
           console.error('Error loading boarding stop:', stopResult.error);
         } else {
-          userStopOrder = stopResult.data?.stops?.order_number ?? null;
+          const stop = Array.isArray(stopResult.data?.stops)
+            ? stopResult.data.stops[0]
+            : stopResult.data?.stops;
+          userStopOrder = stop?.order_number ?? null;
         }
 
         if (statusResult.error) {
@@ -214,7 +217,7 @@ export function useJourneyActions(
 
         // Navigate to journey complete screen
         router.replace({
-          pathname: '/journey-complete', // Fixed: changed from '/journeyComplete'
+          pathname: '/journeyComplete',
           params: {
             duration: String(result.rideDuration ?? 0),
             trips: result.newTrips?.toString(),
@@ -367,7 +370,7 @@ Shared via Uthutho`;
       });
       
       router.replace({
-        pathname: '/journey-complete',
+        pathname: '/journeyComplete',
         params: {
           duration: testDuration.toString(),
           routeName: activeJourney.routes?.name || 'Test Route',

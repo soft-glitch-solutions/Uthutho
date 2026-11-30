@@ -133,7 +133,9 @@ export function useJourneyData() {
       const activeStopIds = new Set(activeWaitingStops?.map(w => w.stop_id) || []);
 
       const processedStops = (routeStopsData || []).map((routeStop) => {
-        const stop = routeStop.stops;
+        const stop = Array.isArray(routeStop.stops)
+          ? routeStop.stops[0]
+          : routeStop.stops;
         if (!stop) return null;
 
         const stopOrder = routeStop.order_number;
@@ -373,6 +375,7 @@ export function useJourneyData() {
     chatMessages,
     setChatMessages,
     userStopName,
+    setUserStopName,
     userStopId,
     participantStatus,
     setParticipantStatus,
