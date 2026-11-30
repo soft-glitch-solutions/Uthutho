@@ -1,5 +1,5 @@
 import { Tabs } from 'expo-router';
-import { House, User, Rss, Route, WalletCards, Search } from 'lucide-react-native';
+import { House, User, Rss, Route, WalletCards, Search, Map } from 'lucide-react-native';
 import { View, Text, Dimensions, Pressable, Image, Platform } from 'react-native';
 import Animated, {
   useSharedValue,
@@ -570,7 +570,7 @@ export default function EnhancedTabLayout() {
           options={{
             title: 'Home',
             tabBarIcon: ({ color, size, focused }) => (
-              <House color={color} size={size} />
+              <Map color={color} size={size} />
             ),
           }}
         />
