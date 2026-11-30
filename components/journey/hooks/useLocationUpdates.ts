@@ -2,7 +2,17 @@
 import { useState, useEffect, useCallback } from 'react';
 import * as Location from 'expo-location';
 import { supabase } from '@/lib/supabase';
-import { Alert } from 'react-native';
+import { Alert, AppState } from 'react-native';
+
+interface CapturedLocation {
+  latitude: number;
+  longitude: number;
+  accuracy: number | null;
+  altitude: number | null;
+  speed: number | null;
+  heading: number | null;
+  timestamp: number;
+}
 
 export function useLocationUpdates(
   participantStatus: 'waiting' | 'picked_up' | 'arrived',
@@ -12,6 +22,14 @@ export function useLocationUpdates(
   const [locationPermission, setLocationPermission] = useState<boolean>(false);
   const [isUpdatingLocation, setIsUpdatingLocation] = useState<boolean>(false);
   const [locationError, setLocationError] = useState<string | null>(null);
+  const [appIsActive, setAppIsActive] = useState(AppState.currentState === 'active');
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      setAppIsActive(state === 'active');
+    });
+    return () => subscription.remove();
+  }, []);
 
   // Check location permission on mount
   useEffect(() => {
@@ -41,7 +59,7 @@ export function useLocationUpdates(
       if (!granted) {
         Alert.alert(
           'Location Permission Required',
-          'This app needs location access to update your position while you are picked up.',
+          'Location is used only while your journey is active and the app is in the foreground to record a private trip map. It is not recorded in the background.',
           [
             { text: 'Cancel', style: 'cancel' },
             { text: 'Open Settings', onPress: () => {
@@ -61,34 +79,74 @@ export function useLocationUpdates(
   }, []);
 
   // Update location to Supabase
-  const updateLocationInDatabase = useCallback(async (latitude: number, longitude: number) => {
+  const updateLocationInDatabase = useCallback(async (location: CapturedLocation) => {
     if (!activeJourneyId || !currentUserId) {
       console.log('Missing journeyId or userId for location update');
       return false;
     }
+    if (!appIsActive) return false;
 
     try {
       console.log('Updating location in database:', {
-        lat: latitude,
-        lng: longitude,
+        lat: location.latitude,
+        lng: location.longitude,
         journeyId: activeJourneyId,
         userId: currentUserId
       });
       
-      const { error } = await supabase
-        .from('journey_participants')
-        .update({
-          latitude: latitude,
-          longitude: longitude,
-          last_location_update: new Date().toISOString()
-        })
-        .eq('journey_id', activeJourneyId)
-        .eq('user_id', currentUserId)
-        .eq('is_active', true);
+      if (participantStatus === 'picked_up') {
+        const { error } = await supabase
+          .from('journey_participants')
+          .update({
+            latitude: location.latitude,
+            longitude: location.longitude,
+            last_location_update: new Date().toISOString()
+          })
+          .eq('journey_id', activeJourneyId)
+          .eq('user_id', currentUserId)
+          .eq('is_active', true);
 
-      if (error) {
-        console.error('Error updating location in database:', error);
-        throw error;
+        if (error) {
+          console.error('Error updating location in database:', error);
+          throw error;
+        }
+      }
+
+      if (appIsActive && (location.accuracy === null || location.accuracy <= 100)) {
+        const speed = Number.isFinite(location.speed) && (location.speed ?? -1) >= 0
+          ? location.speed
+          : null;
+        const movementMode = speed === null
+          ? 'unknown'
+          : speed >= 3.2
+            ? 'vehicle'
+            : speed >= 0.6
+              ? 'walking'
+              : 'stationary';
+        const { error: trackError } = await supabase
+          .from('journey_track_points')
+          .upsert({
+            journey_id: activeJourneyId,
+            user_id: currentUserId,
+            recorded_at: new Date(location.timestamp).toISOString(),
+            latitude: location.latitude,
+            longitude: location.longitude,
+            accuracy_m: location.accuracy,
+            altitude_m: location.altitude,
+            speed_mps: speed,
+            heading_degrees: Number.isFinite(location.heading) && (location.heading ?? -1) >= 0
+              ? location.heading
+              : null,
+            movement_mode: movementMode,
+          }, {
+            onConflict: 'journey_id,user_id,recorded_at',
+            ignoreDuplicates: true,
+          });
+
+        if (trackError) {
+          console.error('Error saving journey track point:', trackError);
+          throw trackError;
+        }
       }
 
       console.log('Location updated successfully');
@@ -97,12 +155,17 @@ export function useLocationUpdates(
       console.error('Failed to update location in database:', error);
       throw error;
     }
-  }, [activeJourneyId, currentUserId]);
+  }, [activeJourneyId, currentUserId, appIsActive, participantStatus]);
 
   // Get current location
   const getCurrentLocation = useCallback(async (): Promise<{
     latitude: number;
     longitude: number;
+    accuracy: number | null;
+    altitude: number | null;
+    speed: number | null;
+    heading: number | null;
+    timestamp: number;
   } | null> => {
     try {
       setIsUpdatingLocation(true);
@@ -125,7 +188,12 @@ export function useLocationUpdates(
       
       return {
         latitude: location.coords.latitude,
-        longitude: location.coords.longitude
+        longitude: location.coords.longitude,
+        accuracy: location.coords.accuracy,
+        altitude: location.coords.altitude,
+        speed: location.coords.speed,
+        heading: location.coords.heading,
+        timestamp: location.timestamp,
       };
     } catch (error) {
       console.error('Error getting location:', error);
@@ -153,6 +221,8 @@ export function useLocationUpdates(
     const maxRetries = 2;
     
     try {
+      if (!appIsActive) return false;
+
       // Check permission first
       if (!locationPermission) {
         const granted = await requestLocationPermission();
@@ -170,7 +240,7 @@ export function useLocationUpdates(
       }
 
       // Update in database
-      await updateLocationInDatabase(location.latitude, location.longitude);
+      await updateLocationInDatabase(location);
       return true;
       
     } catch (error) {
@@ -186,15 +256,15 @@ export function useLocationUpdates(
       
       return false;
     }
-  }, [locationPermission, requestLocationPermission, getCurrentLocation, updateLocationInDatabase]);
+  }, [appIsActive, locationPermission, requestLocationPermission, getCurrentLocation, updateLocationInDatabase]);
 
-  // Periodic location updates for picked_up users
+  // Capture active journeys only while the app is in the foreground.
   useEffect(() => {
-    let intervalId: NodeJS.Timeout | null = null;
+    let intervalId: ReturnType<typeof setInterval> | null = null;
     let isUpdating = false;
 
     const startPeriodicUpdates = async () => {
-      if (participantStatus === 'picked_up' && activeJourneyId && currentUserId) {
+      if ((participantStatus === 'waiting' || participantStatus === 'picked_up') && activeJourneyId && currentUserId && appIsActive) {
         console.log('Starting periodic location updates for user:', currentUserId);
         
         // First update immediately
@@ -239,7 +309,7 @@ export function useLocationUpdates(
     return () => {
       stopPeriodicUpdates();
     };
-  }, [participantStatus, activeJourneyId, currentUserId, updateLocationWithRetry]);
+  }, [participantStatus, activeJourneyId, currentUserId, appIsActive, updateLocationWithRetry]);
 
   // Clean up location updates when status changes away from picked_up
   useEffect(() => {

@@ -22,9 +22,11 @@ import {
   ChevronRight,
   CloudSun,
   Bus,
+  Footprints,
   Info,
   LocateFixed,
   Menu,
+  Navigation,
   Radar,
   RefreshCw,
   Search,
@@ -41,6 +43,9 @@ import SearchOverlay from '@/components/home/SearchOverlay';
 import StopRoutesSheet from '@/components/home/StopRoutesSheet';
 import WazeHomeMap, { HomeMapHub, HomeMapStop, MapViewport } from '@/components/home/WazeHomeMap';
 import { useJourneyContext } from '@/context/JourneyContext';
+import { useJourneyData } from '@/components/journey/hooks/useJourneyData';
+import { useJourneyActions } from '@/components/journey/hooks/useJourneyActions';
+import { useLocationUpdates } from '@/components/journey/hooks/useLocationUpdates';
 import { useTheme } from '@/context/ThemeContext';
 import { useTutorial } from '@/context/TutorialContext';
 import { supabase } from '@/lib/supabase';
@@ -55,7 +60,48 @@ const READY_GREEN = '#10b981';
 interface LocationCoords {
   lat: number;
   lng: number;
+  speed: number | null;
+  accuracy: number | null;
+  timestamp: number;
 }
+
+type JourneyFeedbackTopic = 'stop_safety' | 'transport_cleanliness' | 'fare_accuracy';
+
+interface JourneyFeedbackPrompt {
+  topic: JourneyFeedbackTopic;
+  question: string;
+  answers: Array<{ value: string; label: string }>;
+}
+
+const JOURNEY_FEEDBACK_PROMPTS: Record<JourneyFeedbackTopic, JourneyFeedbackPrompt> = {
+  stop_safety: {
+    topic: 'stop_safety',
+    question: 'How safe do you feel at this stop?',
+    answers: [
+      { value: 'safe', label: 'Safe' },
+      { value: 'okay', label: 'Okay' },
+      { value: 'unsafe', label: 'Unsafe' },
+    ],
+  },
+  transport_cleanliness: {
+    topic: 'transport_cleanliness',
+    question: 'How clean is your transport?',
+    answers: [
+      { value: 'clean', label: 'Clean' },
+      { value: 'needs_cleaning', label: 'Could be cleaner' },
+      { value: 'dirty', label: 'Dirty' },
+    ],
+  },
+  fare_accuracy: {
+    topic: 'fare_accuracy',
+    question: 'Was the listed fare correct?',
+    answers: [
+      { value: 'correct', label: 'Yes' },
+      { value: 'incorrect', label: 'No' },
+      { value: 'not_sure', label: 'Not sure' },
+    ],
+  },
+};
 
 function formatDistanceLabel(distanceMeters: number): string {
   if (distanceMeters < 1000) {
@@ -72,9 +118,45 @@ export default function HomeScreen() {
   const { colors, isDark } = useTheme();
   const { setShowTutorial } = useTutorial();
   const { activeJourney, loading: journeyLoading, refreshActiveJourney } = useJourneyContext();
+  const journeyData = useJourneyData();
+  const journeyDataRef = useRef(journeyData);
+  journeyDataRef.current = journeyData;
+  const {
+    locationPermission,
+    setLocationPermission,
+    isUpdatingLocation,
+  } = useLocationUpdates(
+    journeyData.participantStatus,
+    activeJourney?.id,
+    journeyData.currentUserId
+  );
+  const journeyActions = useJourneyActions(
+    journeyData.currentUserId,
+    journeyData.participantStatus,
+    journeyData.setParticipantStatus,
+    locationPermission,
+    setLocationPermission,
+    activeJourney,
+    refreshActiveJourney,
+    journeyData.loadOtherPassengers,
+    journeyData.loadJourneyStops,
+    journeyData.setUserStopName
+  );
 
   const [userLocation, setUserLocation] = useState<LocationCoords | null>(null);
   const [journeyDistanceKm, setJourneyDistanceKm] = useState(0);
+  const [journeyMovementMode, setJourneyMovementMode] = useState<'walking' | 'vehicle' | 'stationary'>('stationary');
+  const [isJourneyActionLoading, setIsJourneyActionLoading] = useState(false);
+  const [answeredJourneyFeedback, setAnsweredJourneyFeedback] = useState<JourneyFeedbackTopic[]>([]);
+  const [journeyFeedbackLoading, setJourneyFeedbackLoading] = useState(false);
+  const [journeyFeedbackError, setJourneyFeedbackError] = useState(false);
+  const [submittingFeedbackTopic, setSubmittingFeedbackTopic] = useState<JourneyFeedbackTopic | null>(null);
+  const [stopSafetySummary, setStopSafetySummary] = useState<{
+    reportCount: number;
+    safeCount: number;
+    concernCount: number;
+  } | null>(null);
+  const [stopSafetyRefreshNonce, setStopSafetyRefreshNonce] = useState(0);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [isLocating, setIsLocating] = useState(true);
 
@@ -92,7 +174,7 @@ export default function HomeScreen() {
   const [rawHubs, setRawHubs] = useState<HomeMapHub[]>([]);
   const [waitingCounts, setWaitingCounts] = useState<Record<string, number>>({});
   const [isStopsLoading, setIsStopsLoading] = useState(true);
-  const [viewport, setViewport] = useState<MapViewport | null>(null);
+  const viewportRef = useRef<MapViewport | null>(null);
   const stopsCacheRef = useRef<Map<string, any>>(new Map());
   const hubsCacheRef = useRef<Map<string, HomeMapHub>>(new Map());
   const viewportFetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -234,8 +316,8 @@ export default function HomeScreen() {
   );
 
   const fetchStopsAndWaiting = useCallback(() => {
-    return fetchStopsInBounds(viewport ?? undefined);
-  }, [fetchStopsInBounds, viewport]);
+    return fetchStopsInBounds(viewportRef.current ?? undefined);
+  }, [fetchStopsInBounds]);
 
   // Request & watch live GPS location (uses browser Geolocation on web to avoid expo-location removeSubscription bug)
   const startLocationTracking = useCallback(async (): Promise<(() => void) | null> => {
@@ -269,6 +351,9 @@ export default function HomeScreen() {
             setUserLocation({
               lat: pos.coords.latitude,
               lng: pos.coords.longitude,
+              speed: pos.coords.speed,
+              accuracy: pos.coords.accuracy,
+              timestamp: pos.timestamp,
             });
             setIsLocating(false);
             watchId = navigator.geolocation.watchPosition(
@@ -276,6 +361,9 @@ export default function HomeScreen() {
                 setUserLocation({
                   lat: update.coords.latitude,
                   lng: update.coords.longitude,
+                  speed: update.coords.speed,
+                  accuracy: update.coords.accuracy,
+                  timestamp: update.timestamp,
                 });
               },
               () => {
@@ -316,6 +404,9 @@ export default function HomeScreen() {
       setUserLocation({
         lat: current.coords.latitude,
         lng: current.coords.longitude,
+        speed: current.coords.speed,
+        accuracy: current.coords.accuracy,
+        timestamp: current.timestamp,
       });
       setIsLocating(false);
 
@@ -329,6 +420,9 @@ export default function HomeScreen() {
           setUserLocation({
             lat: loc.coords.latitude,
             lng: loc.coords.longitude,
+            speed: loc.coords.speed,
+            accuracy: loc.coords.accuracy,
+            timestamp: loc.timestamp,
           });
         }
       );
@@ -383,6 +477,7 @@ export default function HomeScreen() {
 
   useEffect(() => {
     setJourneyDistanceKm(0);
+    setJourneyMovementMode('stationary');
     previousJourneyLocationRef.current = null;
     if (activeJourney?.id) {
       setSelectedStopId(null);
@@ -394,15 +489,36 @@ export default function HomeScreen() {
   useEffect(() => {
     if (!activeJourney || !userLocation) {
       previousJourneyLocationRef.current = null;
+      setJourneyMovementMode('stationary');
       return;
     }
     const previous = previousJourneyLocationRef.current;
+    let speedMetersPerSecond = userLocation.speed ?? -1;
     if (previous) {
       const segmentKm = calculateDistance(previous.lat, previous.lng, userLocation.lat, userLocation.lng);
+      const elapsedSeconds = (userLocation.timestamp - previous.timestamp) / 1000;
       // Ignore GPS jitter and implausible jumps; count only actual movement segments.
       if (segmentKm >= 0.008 && segmentKm <= 1.5) {
         setJourneyDistanceKm((distance) => distance + segmentKm);
       }
+      if (speedMetersPerSecond < 0 && elapsedSeconds > 0) {
+        speedMetersPerSecond = (segmentKm * 1000) / elapsedSeconds;
+      } else if (speedMetersPerSecond < 0.7 && segmentKm >= 0.003 && elapsedSeconds > 0) {
+        speedMetersPerSecond = (segmentKm * 1000) / elapsedSeconds;
+      }
+    }
+    if (
+      Number.isFinite(speedMetersPerSecond) &&
+      speedMetersPerSecond >= 0 &&
+      (userLocation.accuracy === null || userLocation.accuracy <= 50)
+    ) {
+      setJourneyMovementMode(
+        speedMetersPerSecond >= 3.2
+          ? 'vehicle'
+          : speedMetersPerSecond >= 0.6
+            ? 'walking'
+            : 'stationary'
+      );
     }
     previousJourneyLocationRef.current = userLocation;
   }, [activeJourney?.id, userLocation]);
@@ -416,10 +532,60 @@ export default function HomeScreen() {
       }, () => refreshJourneyRef.current?.())
       .on('postgres_changes', {
         event: '*', schema: 'public', table: 'stop_waiting', filter: `journey_id=eq.${activeJourney.id}`,
-      }, () => refreshJourneyRef.current?.())
+      }, () => {
+        refreshJourneyRef.current?.();
+        journeyDataRef.current.loadOtherPassengers();
+      })
       .subscribe();
     return () => { supabase.removeChannel(channel); };
   }, [activeJourney?.id]);
+
+  useEffect(() => {
+    if (!activeJourney?.id) {
+      setAnsweredJourneyFeedback([]);
+      setJourneyFeedbackLoading(false);
+      setJourneyFeedbackError(false);
+      return;
+    }
+    if (!journeyData.currentUserId) {
+      setJourneyFeedbackLoading(true);
+      return;
+    }
+
+    let active = true;
+    setJourneyFeedbackLoading(true);
+    setJourneyFeedbackError(false);
+    supabase
+      .from('journey_feedback')
+      .select('topic')
+      .eq('journey_id', activeJourney.id)
+      .eq('user_id', journeyData.currentUserId)
+      .then(({ data, error }) => {
+        if (error) throw error;
+        if (active) {
+          setAnsweredJourneyFeedback(
+            (data || [])
+              .map((row: { topic: string }) => row.topic)
+              .filter((topic: string): topic is JourneyFeedbackTopic =>
+                topic === 'stop_safety' ||
+                topic === 'transport_cleanliness' ||
+                topic === 'fare_accuracy'
+              )
+          );
+        }
+      })
+      .catch((error) => {
+        console.error('Error loading journey check-ins:', error);
+        if (active) setJourneyFeedbackError(true);
+      })
+      .finally(() => {
+        if (active) setJourneyFeedbackLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [activeJourney?.id, journeyData.currentUserId]);
 
   // Check for pending journey rating
   useEffect(() => {
@@ -522,15 +688,17 @@ export default function HomeScreen() {
         distanceMeters: Math.round(distanceKm * 1000),
         walkingMinutes: Math.max(1, Math.round(distanceKm / 0.0833)),
         isWithinPerimeter: false,
-        waitingCount: waitingCounts[stop.id] || 0,
+        waitingCount: journeyData.otherPassengers.filter((passenger) => passenger.stop_id === stop.id).length,
         journeyStatus: order < Number(currentStop.order_number) ? 'passed' as const
           : order === Number(currentStop.order_number) ? 'current' as const : 'upcoming' as const,
       };
     });
-  }, [activeJourney?.id, activeJourney?.stops, activeJourney?.current_stop_sequence, userLocation, waitingCounts]);
+  }, [activeJourney?.id, activeJourney?.stops, activeJourney?.current_stop_sequence, userLocation, journeyData.otherPassengers]);
 
   const journeyPath = useMemo(
-    () => journeyStopsForMap.map(({ latitude, longitude }) => ({ latitude, longitude })),
+    () => journeyStopsForMap
+      .filter((stop) => stop.journeyStatus !== 'passed')
+      .map(({ latitude, longitude }) => ({ latitude, longitude })),
     [journeyStopsForMap]
   );
   const displayedStops = activeJourney ? journeyStopsForMap : mapStops;
@@ -552,6 +720,51 @@ export default function HomeScreen() {
     () => activeJourney ? journeyStopsForMap : allEnrichedStops.slice(0, 12),
     [activeJourney?.id, journeyStopsForMap, allEnrichedStops]
   );
+  const currentJourneyStop = journeyStopsForMap.find((stop) => stop.journeyStatus === 'current');
+  const upcomingJourneyStops = journeyStopsForMap.filter((stop) => stop.journeyStatus === 'upcoming');
+  const journeyFeedbackPrompt = useMemo(() => {
+    if (!activeJourney || journeyData.participantStatus === 'arrived') return null;
+    const topic = journeyData.participantStatus === 'waiting'
+      ? 'stop_safety'
+      : !answeredJourneyFeedback.includes('transport_cleanliness')
+        ? 'transport_cleanliness'
+        : 'fare_accuracy';
+    if (answeredJourneyFeedback.includes(topic)) return null;
+    return JOURNEY_FEEDBACK_PROMPTS[topic];
+  }, [activeJourney?.id, journeyData.participantStatus, answeredJourneyFeedback]);
+  const safetyCheckStopId = journeyData.participantStatus === 'waiting'
+    ? journeyData.userStopId || currentJourneyStop?.id || null
+    : null;
+
+  useEffect(() => {
+    if (!activeJourney?.id || !safetyCheckStopId || journeyData.participantStatus !== 'waiting') {
+      setStopSafetySummary(null);
+      return;
+    }
+
+    let active = true;
+    setStopSafetySummary(null);
+    supabase
+      .rpc('get_stop_safety_summary', { target_stop_id: safetyCheckStopId })
+      .then(({ data, error }) => {
+        if (error) throw error;
+        const row = Array.isArray(data) ? data[0] : data;
+        if (!active || !row) return;
+        setStopSafetySummary({
+          reportCount: Number(row.report_count) || 0,
+          safeCount: Number(row.safe_count) || 0,
+          concernCount: Number(row.concern_count) || 0,
+        });
+      })
+      .catch((error) => {
+        console.error('Error loading stop safety reports:', error);
+        if (active) setStopSafetySummary(null);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [activeJourney?.id, safetyCheckStopId, journeyData.participantStatus, stopSafetyRefreshNonce]);
 
   const selectedStop = useMemo(
     () =>
@@ -568,8 +781,8 @@ export default function HomeScreen() {
 
   const handleViewportChange = useCallback(
     (nextViewport: MapViewport) => {
-      setViewport(nextViewport);
-      if (activeJourney) return;
+      if (activeJourney?.id) return;
+      viewportRef.current = nextViewport;
       if (viewportFetchTimerRef.current) {
         clearTimeout(viewportFetchTimerRef.current);
       }
@@ -745,6 +958,10 @@ export default function HomeScreen() {
     }
   };
 
+  const handleSearchOverlayClose = useCallback(() => {
+    setIsSearchOverlayVisible(false);
+  }, []);
+
   const handleSearchPress = () => {
     if (searchPillRef.current) {
       searchPillRef.current.measureInWindow((_x, y) => {
@@ -758,7 +975,9 @@ export default function HomeScreen() {
 
   const handleStartJourneyPress = (stop: HomeMapStop) => {
     if (activeJourney) {
-      router.push('/journey');
+      setSelectedStopId(stop.id);
+      setFocusStopNonce((n) => n + 1);
+      setIsCardDismissed(true);
       return;
     }
     if (!stop.isWithinPerimeter) {
@@ -770,6 +989,50 @@ export default function HomeScreen() {
       return;
     }
     setWaitingDrawerStop(stop);
+  };
+
+  const handleJourneyProgress = async () => {
+    if (isJourneyActionLoading) return;
+    setIsJourneyActionLoading(true);
+    try {
+      await journeyActions.updateParticipantStatus(
+        journeyData.participantStatus === 'waiting' ? 'picked_up' : 'arrived'
+      );
+    } finally {
+      setIsJourneyActionLoading(false);
+    }
+  };
+
+  const handleJourneyFeedback = async (answer: string) => {
+    if (
+      !activeJourney?.id ||
+      !journeyData.currentUserId ||
+      !journeyFeedbackPrompt ||
+      submittingFeedbackTopic
+    ) return;
+
+    const topic = journeyFeedbackPrompt.topic;
+    setSubmittingFeedbackTopic(topic);
+    try {
+      const { error } = await supabase.from('journey_feedback').insert({
+        journey_id: activeJourney.id,
+        user_id: journeyData.currentUserId,
+        stop_id: topic === 'stop_safety' ? safetyCheckStopId : null,
+        topic,
+        answer,
+      });
+      if (error) throw error;
+
+      setAnsweredJourneyFeedback((current) => [...current, topic]);
+      if (topic === 'stop_safety') {
+        setStopSafetyRefreshNonce((value) => value + 1);
+      }
+    } catch (error) {
+      console.error('Error saving journey check-in:', error);
+      Alert.alert('Check-in not saved', 'Please try again when you have a connection.');
+    } finally {
+      setSubmittingFeedbackTopic(null);
+    }
   };
 
   const handleRefreshAll = () => {
@@ -812,7 +1075,12 @@ export default function HomeScreen() {
               label: searchedLocation.name,
             } : null}
             selectedStopId={activeJourney
-              ? selectedStopId || journeyStopsForMap.find((stop) => stop.journeyStatus === 'current')?.id || journeyStopsForMap[0]?.id || null
+              ? selectedStopId ||
+                (journeyData.participantStatus === 'waiting'
+                  ? currentJourneyStop?.id
+                  : upcomingJourneyStops[0]?.id || currentJourneyStop?.id) ||
+                journeyStopsForMap[0]?.id ||
+                null
               : selectedStopId}
             onSelectStop={handleSelectStop}
             onSelectHub={handleSelectHub}
@@ -895,7 +1163,7 @@ export default function HomeScreen() {
           {!journeyLoading && activeJourney ? (
             <Pressable
               style={[styles.activeJourneyPill, { backgroundColor: colors.primary }]}
-              onPress={() => router.push('/journey')}
+              onPress={() => setRecenterNonce((n) => n + 1)}
             >
               <View style={styles.liveDot} />
               <View style={{ flex: 1 }}>
@@ -903,7 +1171,11 @@ export default function HomeScreen() {
                   Active Journey · {activeJourney.routes?.name || 'In Progress'}
                 </Text>
                 <Text style={styles.activeJourneySub}>
-                  {journeyStopsForMap.find((stop) => stop.journeyStatus === 'current')?.name || 'En route'} · {journeyDistanceKm.toFixed(1)} km tracked
+                  {journeyMovementMode === 'vehicle'
+                    ? 'On vehicle'
+                    : journeyMovementMode === 'walking'
+                      ? 'Walking'
+                      : 'Stopped'} · {currentJourneyStop?.name || 'En route'} · {journeyDistanceKm.toFixed(1)} km
                 </Text>
               </View>
               <ChevronRight size={18} color="#ffffff" />
@@ -1021,6 +1293,122 @@ export default function HomeScreen() {
           ]}
           pointerEvents="box-none"
         >
+          {activeJourney && (
+            <View style={[styles.journeyNavCard, { backgroundColor: surfaceBg, borderColor: colors.border }]}>
+              <View style={styles.journeyNavHeader}>
+                <View style={[styles.journeyModeIcon, { backgroundColor: `${colors.primary}15` }]}>
+                  {journeyMovementMode === 'walking' ? (
+                    <Footprints size={18} color={colors.primary} />
+                  ) : journeyMovementMode === 'vehicle' ? (
+                    <Bus size={18} color={colors.primary} />
+                  ) : (
+                    <Navigation size={18} color={colors.primary} />
+                  )}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.destinationEyebrow, { color: colors.primary }]}>
+                    {journeyMovementMode === 'vehicle'
+                      ? 'ON YOUR WAY'
+                      : journeyMovementMode === 'walking'
+                        ? 'WALKING TO YOUR ROUTE'
+                        : 'JOURNEY ACTIVE'}
+                  </Text>
+                  <Text style={[styles.destinationTitle, { color: colors.text }]} numberOfLines={1}>
+                    {activeJourney.routes?.name || 'Your journey'}
+                  </Text>
+                </View>
+                <Text style={[styles.journeyStopCount, { color: colors.mutedText }]}>
+                  {journeyStopsForMap.filter((stop) => stop.journeyStatus !== 'passed').length} stops left
+                </Text>
+              </View>
+
+              <Text style={[styles.destinationDetail, { color: colors.text }]} numberOfLines={1}>
+                {journeyData.participantStatus === 'waiting'
+                  ? `Next: board at ${journeyData.userStopName || currentJourneyStop?.name || 'your selected stop'}`
+                  : `Next stop: ${upcomingJourneyStops[0]?.name || currentJourneyStop?.name || 'Destination'}`}
+              </Text>
+
+              {journeyData.participantStatus === 'waiting' && (stopSafetySummary?.reportCount || 0) > 0 && (
+                <Text style={[styles.transitDisclaimer, { color: colors.mutedText }]}>
+                  Recent commuter reports: {stopSafetySummary?.safeCount} felt safe, {stopSafetySummary?.concernCount} reported concerns out of {stopSafetySummary?.reportCount} (last 90 days).
+                </Text>
+              )}
+
+              {journeyStopsForMap.some((stop) => stop.waitingCount > 0) && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.journeyPings}
+                >
+                  {journeyStopsForMap
+                    .filter((stop) => stop.waitingCount > 0 && stop.journeyStatus !== 'passed')
+                    .map((stop) => (
+                      <View key={stop.id} style={[styles.journeyPing, { backgroundColor: `${colors.primary}12` }]}>
+                        <View style={[styles.journeyPingDot, { backgroundColor: colors.primary }]}>
+                          <Text style={styles.journeyPingCount}>{stop.waitingCount}</Text>
+                        </View>
+                        <Text style={[styles.journeyPingName, { color: colors.text }]} numberOfLines={1}>
+                          {stop.name}
+                        </Text>
+                      </View>
+                    ))}
+                </ScrollView>
+              )}
+
+              {journeyFeedbackLoading ? (
+                <Text style={[styles.transitDisclaimer, { color: colors.mutedText }]}>Loading your quick check-in...</Text>
+              ) : journeyFeedbackError ? (
+                <Text style={[styles.transitDisclaimer, { color: colors.mutedText }]}>Quick check-in is temporarily unavailable.</Text>
+              ) : journeyFeedbackPrompt ? (
+                <View style={[styles.journeyFeedbackBox, { borderTopColor: colors.border }]}>
+                  <Text style={[styles.destinationEyebrow, { color: colors.primary }]}>ONE-TAP CHECK-IN</Text>
+                  <Text style={[styles.journeyFeedbackQuestion, { color: colors.text }]}>
+                    {journeyFeedbackPrompt.question}
+                  </Text>
+                  <View style={styles.journeyFeedbackAnswers}>
+                    {journeyFeedbackPrompt.answers.map((answer) => (
+                      <TouchableOpacity
+                        key={answer.value}
+                        onPress={() => handleJourneyFeedback(answer.value)}
+                        disabled={submittingFeedbackTopic !== null}
+                        style={[styles.journeyFeedbackAnswer, { backgroundColor: `${colors.primary}14`, borderColor: colors.border }]}
+                      >
+                        {submittingFeedbackTopic === journeyFeedbackPrompt.topic ? (
+                          <ActivityIndicator size="small" color={colors.primary} />
+                        ) : (
+                          <Text style={[styles.journeyFeedbackAnswerText, { color: colors.text }]} numberOfLines={2}>
+                            {answer.label}
+                          </Text>
+                        )}
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </View>
+              ) : null}
+
+              <View style={styles.journeyNavFooter}>
+                <Text style={[styles.transitDisclaimer, { color: colors.mutedText }]}>
+                  {isUpdatingLocation ? 'Updating your live location...' : 'Map follows your location'}
+                </Text>
+                {journeyData.participantStatus !== 'arrived' && (
+                  <TouchableOpacity
+                    onPress={handleJourneyProgress}
+                    disabled={isJourneyActionLoading}
+                    style={[styles.googleDirectionsButton, styles.journeyActionButton, { backgroundColor: colors.primary }]}
+                  >
+                    {isJourneyActionLoading ? (
+                      <ActivityIndicator size="small" color="#ffffff" />
+                    ) : (
+                      <Text style={styles.googleDirectionsText}>
+                        {journeyData.participantStatus === 'waiting' ? "I've boarded" : "I've arrived"}
+                      </Text>
+                    )}
+                  </TouchableOpacity>
+                )}
+              </View>
+            </View>
+          )}
+
           {searchedLocation && (
             <View style={[styles.destinationCard, { backgroundColor: surfaceBg, borderColor: colors.border }]}>
               <View style={styles.destinationHeader}>
@@ -1244,12 +1632,14 @@ export default function HomeScreen() {
           </Pressable>
         </Modal>
 
-        <SearchOverlay
-          visible={isSearchOverlayVisible}
-          onClose={() => setIsSearchOverlayVisible(false)}
-          initialY={searchBarY}
-          onAddressSelected={handleAddressSelected}
-        />
+        {isSearchOverlayVisible && (
+          <SearchOverlay
+            visible
+            onClose={handleSearchOverlayClose}
+            initialY={searchBarY}
+            onAddressSelected={handleAddressSelected}
+          />
+        )}
 
         <SimpleDebugPanel
           visible={showDebugPanel}
@@ -1502,6 +1892,104 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.18,
     shadowRadius: 9,
     elevation: 8,
+  },
+  journeyNavCard: {
+    marginHorizontal: 14,
+    padding: 13,
+    borderRadius: 20,
+    borderWidth: 1,
+    gap: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.18,
+    shadowRadius: 9,
+    elevation: 8,
+  },
+  journeyNavHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  journeyModeIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  journeyStopCount: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  journeyPings: {
+    gap: 7,
+    paddingVertical: 2,
+  },
+  journeyPing: {
+    maxWidth: 170,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingLeft: 5,
+    paddingRight: 9,
+    paddingVertical: 4,
+    borderRadius: 14,
+  },
+  journeyPingDot: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  journeyPingCount: {
+    color: '#ffffff',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  journeyPingName: {
+    fontSize: 10,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  journeyFeedbackBox: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 8,
+    gap: 5,
+  },
+  journeyFeedbackQuestion: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  journeyFeedbackAnswers: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  journeyFeedbackAnswer: {
+    minHeight: 34,
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 6,
+    paddingVertical: 5,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  journeyFeedbackAnswerText: {
+    fontSize: 10,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  journeyNavFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  journeyActionButton: {
+    minWidth: 112,
+    minHeight: 34,
+    justifyContent: 'center',
   },
   destinationHeader: {
     flexDirection: 'row',

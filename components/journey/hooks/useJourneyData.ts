@@ -14,6 +14,7 @@ export function useJourneyData() {
   const [currentUserId, setCurrentUserId] = useState<string>('');
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [userStopName, setUserStopName] = useState<string>('');
+  const [userStopId, setUserStopId] = useState<string | null>(null);
   const [participantStatus, setParticipantStatus] = useState<'waiting' | 'picked_up' | 'arrived'>('waiting');
   const [isDriver, setIsDriver] = useState(false);
   const [hasDriverInJourney, setHasDriverInJourney] = useState(false);
@@ -42,12 +43,19 @@ export function useJourneyData() {
       getCurrentUser();
       checkIfDriver();
       loadJourneyData();
-      subscribeToDriverChanges();
+      const unsubscribeFromDriverChanges = subscribeToDriverChanges();
       subscribeToOnlineCount();
+      return () => unsubscribeFromDriverChanges?.();
     } else {
       setJourneyStops([]);
     }
   }, [activeJourney]);
+
+  useEffect(() => {
+    if (!activeJourney?.id || !currentUserId) return;
+    loadCurrentUserStop();
+    loadParticipantStatus();
+  }, [activeJourney?.id, currentUserId]);
 
   const getCurrentUser = async () => {
     try {
@@ -91,8 +99,6 @@ export function useJourneyData() {
         getUserProfile(),
         loadChatMessages(),
       ]);
-      startWaitingTimer();
-      // subscribeToChat handled separately
     } catch (error) {
       console.error('Error loading journey data:', error);
       setConnectionError(true);
@@ -195,8 +201,10 @@ export function useJourneyData() {
 
       if (userStop && userStop.stops) {
         setUserStopName(userStop.stops.name);
+        setUserStopId(userStop.stop_id);
       } else {
         setUserStopName('');
+        setUserStopId(null);
       }
     } catch (error) {
       console.error('Error loading current user stop:', error);
@@ -268,36 +276,47 @@ export function useJourneyData() {
     }
   };
 
-  const startWaitingTimer = async () => {
-    try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
+  useEffect(() => {
+    if (!activeJourney?.id || !currentUserId || participantStatus !== 'waiting') {
+      setWaitingTime(0);
+      return;
+    }
 
-      const { data: waitingData } = await supabase
+    let cancelled = false;
+    let interval: ReturnType<typeof setInterval> | null = null;
+
+    const startTimer = async () => {
+      const { data: waitingData, error } = await supabase
         .from('stop_waiting')
         .select('created_at')
-        .eq('user_id', user.id)
-        .eq('journey_id', activeJourney?.id)
+        .eq('user_id', currentUserId)
+        .eq('journey_id', activeJourney.id)
         .maybeSingle();
 
-      if (waitingData) {
-        const startTime = new Date(waitingData.created_at).getTime();
-        
-        const updateTimer = () => {
-          const now = new Date().getTime();
-          const elapsed = Math.floor((now - startTime) / 1000);
-          setWaitingTime(elapsed);
-        };
-        
-        updateTimer();
-        const interval = setInterval(updateTimer, 1000);
-        
-        return () => clearInterval(interval);
+      if (error) {
+        console.error('Error loading waiting timer:', error);
+        return;
       }
-    } catch (error) {
+      if (cancelled || !waitingData) return;
+
+      const startTime = new Date(waitingData.created_at).getTime();
+      const updateTimer = () => {
+        setWaitingTime(Math.floor((Date.now() - startTime) / 1000));
+      };
+
+      updateTimer();
+      interval = setInterval(updateTimer, 1000);
+    };
+
+    void startTimer().catch((error) => {
       console.error('Error starting waiting timer:', error);
-    }
-  };
+    });
+
+    return () => {
+      cancelled = true;
+      if (interval) clearInterval(interval);
+    };
+  }, [activeJourney?.id, currentUserId, participantStatus]);
 
   const subscribeToDriverChanges = () => {
     if (!activeJourney) return;
@@ -354,6 +373,7 @@ export function useJourneyData() {
     chatMessages,
     setChatMessages,
     userStopName,
+    userStopId,
     participantStatus,
     setParticipantStatus,
     isDriver,

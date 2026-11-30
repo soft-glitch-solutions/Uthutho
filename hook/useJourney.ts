@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from './useAuth';
+import { calculateDistance } from '@/utils/distance';
 
 export interface Journey {
   id: string;
@@ -168,15 +169,39 @@ export function useJourney() {
       const pointsEarned = isDriver ? 10 : 5; // Drivers get more points
       const co2Saved = rideDuration > 0 ? (rideDuration / 60) * 2.5 : 0; // 2.5kg CO2 per hour saved
 
+      const { data: trackPoints, error: trackError } = await supabase
+        .from('journey_track_points')
+        .select('latitude, longitude, recorded_at')
+        .eq('journey_id', journey.id)
+        .eq('user_id', userId)
+        .order('recorded_at', { ascending: true });
+
+      if (trackError) throw trackError;
+
+      const validTrackPoints = (trackPoints || []).filter((point) =>
+        Number.isFinite(point.latitude) && Number.isFinite(point.longitude)
+      );
+      const trackedDistanceKm = validTrackPoints.slice(1).reduce((distance, point, index) => {
+        const previous = validTrackPoints[index];
+        return distance + calculateDistance(
+          previous.latitude,
+          previous.longitude,
+          point.latitude,
+          point.longitude
+        );
+      }, 0);
+
       console.log('📊 Saving with data:', {
         pointsEarned,
         co2Saved,
         passengerCount,
-        isDriver
+        isDriver,
+        trackPointCount: validTrackPoints.length,
+        trackedDistanceKm,
       });
 
       // Save to completed_journeys
-      const { error: saveError } = await supabase
+      const { data: completedTrip, error: saveError } = await supabase
         .from('completed_journeys')
         .insert({
           user_id: userId,
@@ -192,12 +217,32 @@ export function useJourney() {
           co2_saved_kg: parseFloat(co2Saved.toFixed(2)),
           passenger_count: passengerCount,
           was_driving: isDriver,
-        });
+          distance_km: validTrackPoints.length > 1 ? Number(trackedDistanceKm.toFixed(2)) : null,
+          track_point_count: validTrackPoints.length,
+          tracking_started_at: validTrackPoints[0]?.recorded_at || null,
+          tracking_ended_at: validTrackPoints[validTrackPoints.length - 1]?.recorded_at || null,
+        })
+        .select('id')
+        .single();
 
       if (saveError) {
         console.error('❌ Error saving journey to history:', saveError);
         console.error('Full error details:', JSON.stringify(saveError, null, 2));
         return false;
+      }
+
+      if (validTrackPoints.length > 0) {
+        const { error: linkError } = await supabase
+          .from('journey_track_points')
+          .update({ completed_journey_id: completedTrip.id })
+          .eq('journey_id', journey.id)
+          .eq('user_id', userId)
+          .is('completed_journey_id', null);
+
+        if (linkError) {
+          console.error('❌ Error linking route points to completed trip:', linkError);
+          return false;
+        }
       }
 
       console.log('✅ Journey saved to completed_journeys table');
@@ -464,7 +509,9 @@ export function useJourney() {
 
       // Filter locally in JavaScript
       const staleParticipants = activeParticipants.filter(participant => {
-        const journey = participant.journey;
+        const journey = Array.isArray(participant.journey)
+          ? participant.journey[0]
+          : participant.journey;
         if (!journey) return false;
         
         // Check if journey is stale
@@ -1024,20 +1071,6 @@ export function useJourney() {
       const savedToHistory = await saveJourneyToHistory(user.id, activeJourney, rideDuration);
       console.log('✅ Journey saved to history:', savedToHistory);
 
-      // Remove user from stop_waiting
-      console.log('🗑️ Removing from stop_waiting...');
-      const { error: deleteError } = await supabase
-        .from('stop_waiting')
-        .delete()
-        .eq('user_id', user.id)
-        .eq('journey_id', activeJourney.id);
-      
-      if (deleteError) {
-        console.warn('⚠️ Could not delete from stop_waiting:', deleteError.message);
-      } else {
-        console.log('✅ Removed from stop_waiting');
-      }
-
       // Deactivate user in journey_participants
       console.log('👥 Deactivating in journey_participants...');
       const { error: deactivateError } = await supabase
@@ -1052,9 +1085,25 @@ export function useJourney() {
 
       if (deactivateError) {
         console.error('❌ Error deactivating journey participant:', deactivateError.message);
-      } else {
-        console.log('✅ Deactivated from journey participants');
+        return { success: false, error: 'Could not end your active journey.' };
       }
+      console.log('✅ Deactivated from journey participants');
+
+      // Remove the waiting row only after deactivation so its realtime event cannot reload this journey.
+      console.log('🗑️ Removing from stop_waiting...');
+      const { error: deleteError } = await supabase
+        .from('stop_waiting')
+        .delete()
+        .eq('user_id', user.id)
+        .eq('journey_id', activeJourney.id);
+
+      if (deleteError) {
+        console.error('❌ Could not delete from stop_waiting:', deleteError.message);
+        return { success: false, error: 'Could not finish clearing your waiting status.' };
+      }
+      console.log('✅ Removed from stop_waiting');
+
+      setActiveJourney(null);
 
       // Update user points and trips
       let newTrips: number | null = null;
@@ -1079,10 +1128,10 @@ export function useJourney() {
         }
 
         // Add points (10 points per journey)
-        const { error: pointsError } = await supabase
-          .from('profiles')
-          .update({ points: supabase.raw('points + 10') })
-          .eq('id', user.id);
+        const { error: pointsError } = await supabase.rpc('increment_points', {
+          user_id: user.id,
+          points_to_add: 10,
+        });
 
         if (pointsError) {
           console.error('❌ Error adding points:', pointsError.message);
@@ -1203,8 +1252,6 @@ export function useJourney() {
         savedToHistory,
         journeyInfo: completedJourneyInfo
       });
-
-      setActiveJourney(null);
 
       return { 
         success: true, 

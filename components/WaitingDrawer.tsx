@@ -16,7 +16,6 @@ import {
 } from 'react-native';
 import { Clock, Users, CircleCheck as CheckCircle, Search, UserPlus, ChevronRight, Filter, Info, HelpCircle, ArrowLeft, Leaf, Plus } from 'lucide-react-native';
 import { supabase } from '@/lib/supabase';
-import { useRouter } from 'expo-router';
 import { useJourneyContext } from '@/context/JourneyContext';
 import SuggestRouteForStopModal from '@/components/home/SuggestRouteForStopModal';
 
@@ -90,7 +89,6 @@ export default function WaitingDrawer({
   stopName, 
   onWaitingSet 
 }: WaitingDrawerProps) {
-  const router = useRouter();
   const [routes, setRoutes] = useState<Route[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedRoute, setSelectedRoute] = useState<Route | null>(null);
@@ -495,7 +493,6 @@ export default function WaitingDrawer({
 
       if (result.success) {
         await awardPoints(1);
-        router.replace('/journey');
         onWaitingSet();
         setIsSearching(false);
         setSelectedRoute(null);
@@ -525,7 +522,6 @@ export default function WaitingDrawer({
         }
         
         await awardPoints(2);
-        router.replace('/journey');
         onWaitingSet();
       } else {
         Alert.alert('Error', result.error || 'Failed to create journey');
@@ -553,7 +549,6 @@ export default function WaitingDrawer({
       if (result.success) {
         await createDriverJourneyEntry(route, result.journeyId);
         await awardPoints(2);
-        router.replace('/journey');
         onWaitingSet();
       } else {
         Alert.alert('Error', result.error || 'Failed to create driver journey');

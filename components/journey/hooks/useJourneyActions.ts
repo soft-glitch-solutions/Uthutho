@@ -55,8 +55,16 @@ export function useJourneyActions(
     if (!activeJourney || !currentUserId) return;
 
     try {
-      let updates: any = { status: newStatus };
-      
+      if (newStatus === 'arrived') {
+        const result = await completeJourney();
+        if (!result.success) {
+          Alert.alert('Error', result.error || 'Could not complete journey');
+          return;
+        }
+        setParticipantStatus('arrived');
+        return;
+      }
+
       if (newStatus === 'picked_up') {
         const hasPermission = locationPermission || await requestLocationPermission();
         
@@ -73,137 +81,78 @@ export function useJourneyActions(
           );
           return;
         }
-        
-        try {
-          const location = await Location.getCurrentPositionAsync({
-            accuracy: Location.Accuracy.BestForNavigation,
-          });
-          
-          updates.latitude = location.coords.latitude;
-          updates.longitude = location.coords.longitude;
-          updates.last_location_update = new Date().toISOString();
-          
-          console.log('Location captured for picked_up:', {
-            lat: location.coords.latitude,
-            lng: location.coords.longitude
-          });
-        } catch (locationError) {
-          console.log('Could not get location:', locationError);
-          Alert.alert(
-            'Location Error',
-            'Unable to get your current location.',
-            [{ text: 'OK' }]
-          );
-        }
-      } else if (newStatus === 'arrived') {
-        updates.latitude = null;
-        updates.longitude = null;
       }
 
-      const { error } = await supabase
+      let userStopOrder: number | null = null;
+      const statusUpdate = supabase
         .from('journey_participants')
-        .update(updates)
+        .update({ status: newStatus })
         .eq('journey_id', activeJourney.id)
         .eq('user_id', currentUserId)
         .eq('is_active', true);
 
-      if (error) {
-        console.error('Error updating participant status:', error);
-        Alert.alert('Error', 'Failed to update status');
-        return;
+      if (newStatus === 'picked_up') {
+        const [statusResult, stopResult] = await Promise.all([
+          statusUpdate,
+          supabase
+            .from('stop_waiting')
+            .select('stops(order_number)')
+            .eq('user_id', currentUserId)
+            .eq('journey_id', activeJourney.id)
+            .maybeSingle(),
+        ]);
+
+        if (stopResult.error) {
+          console.error('Error loading boarding stop:', stopResult.error);
+        } else {
+          userStopOrder = stopResult.data?.stops?.order_number ?? null;
+        }
+
+        if (statusResult.error) {
+          console.error('Error updating participant status:', statusResult.error);
+          Alert.alert('Error', 'Failed to update status');
+          return;
+        }
+      } else {
+        const { error } = await statusUpdate;
+        if (error) {
+          console.error('Error updating participant status:', error);
+          Alert.alert('Error', 'Failed to update status');
+          return;
+        }
       }
 
       setParticipantStatus(newStatus);
       
       if (newStatus === 'picked_up') {
-        await awardPoints(2);
-        
-        const { data: userStop } = await supabase
-          .from('stop_waiting')
-          .select('stop_id, stops(order_number)')
-          .eq('user_id', currentUserId)
-          .eq('journey_id', activeJourney.id)
-          .maybeSingle();
-
-        if (userStop && userStop.stops) {
-          const userStopOrder = userStop.stops.order_number;
-          
-          const { error: updateJourneyError } = await supabase
-            .from('journeys')
-            .update({ 
-              current_stop_sequence: userStopOrder
-            })
-            .eq('id', activeJourney.id);
-
-          if (!updateJourneyError) {
-            console.log(`Updated journey stop sequence to ${userStopOrder}`);
-            await refreshActiveJourney?.();
-          }
-        }
-        
-        await supabase
+        const { error: deleteError } = await supabase
           .from('stop_waiting')
           .delete()
           .eq('user_id', currentUserId)
           .eq('journey_id', activeJourney.id);
-        
+
+        if (deleteError) {
+          console.error('Error removing boarded user from stop waiting:', deleteError);
+          Alert.alert('Boarded', 'Your status was updated, but your waiting entry could not be removed yet.');
+        }
+
         setUserStopName?.('');
-        
-        await Promise.all([
-          loadOtherPassengers?.(),
-          loadJourneyStops?.()
-        ]);
-        
-      } else if (newStatus === 'arrived') {
-        await awardPoints(5);
-        
-        await supabase
-          .from('stop_waiting')
-          .delete()
-          .eq('user_id', currentUserId)
-          .eq('journey_id', activeJourney.id);
-          
-        // Store journey data before completing
-        const currentJourneyData = {
-          id: activeJourney?.id,
-          routeName: activeJourney?.routes?.name,
-          transportType: activeJourney?.routes?.transport_type,
-          startPoint: activeJourney?.routes?.start_point,
-          endPoint: activeJourney?.routes?.end_point,
-          stops: activeJourney?.stops || [],
-          driverName: activeJourney?.driver_journeys?.[0]?.drivers?.profiles 
-            ? `${activeJourney.driver_journeys[0].drivers.profiles.first_name} ${activeJourney.driver_journeys[0].drivers.profiles.last_name}`
-            : null,
-          createdAt: activeJourney?.created_at,
-          currentStopSequence: activeJourney?.current_stop_sequence || 0
-        };
-        
-        // Now complete the journey
-        const result = await completeJourney();
-        console.log('Complete Journey result:', result);
 
-        if (result.success) {
-          // Use router.replace instead of router.push to prevent going back
-          router.replace({
-            pathname: '/journeyComplete', // Fixed: changed from '/journeyComplete'
-            params: {
-              duration: String(result.rideDuration ?? 0),
-              trips: result.newTrips?.toString(),
-              routeName: currentJourneyData.routeName ?? '',
-              transportMode: currentJourneyData.transportType ?? '',
-              journeyId: result.journeyId ?? currentJourneyData.id,
-              startPoint: currentJourneyData.startPoint ?? '',
-              endPoint: currentJourneyData.endPoint ?? '',
-              stopsCount: String(currentJourneyData.stops.length),
-              driverName: currentJourneyData.driverName ?? '',
-              startedAt: currentJourneyData.createdAt ?? '',
-              currentStop: String(currentJourneyData.currentStopSequence),
-              ratingJourneyId: result.journeyId ?? currentJourneyData.id
-            },
-          });
-        } else {
-          Alert.alert('Error', result.error || 'Could not complete journey');
-        }
+        void awardPoints(2);
+        void (async () => {
+          if (userStopOrder !== null) {
+            const { error: updateJourneyError } = await supabase
+              .from('journeys')
+              .update({ current_stop_sequence: userStopOrder })
+              .eq('id', activeJourney.id);
+            if (updateJourneyError) throw updateJourneyError;
+          }
+
+          await refreshActiveJourney?.();
+          await Promise.all([loadOtherPassengers?.(), loadJourneyStops?.()]);
+        })().catch((error) => {
+          console.error('Error refreshing journey after boarding:', error);
+        });
       }
     } catch (error) {
       console.error('Error updating participant status:', error);

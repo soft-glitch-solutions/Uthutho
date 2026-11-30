@@ -18,7 +18,16 @@ export type CompletedJourney = {
   was_driving: boolean;
   rating?: number;
   notes?: string;
+  track_point_count?: number;
 };
+
+export interface TripTrackPoint {
+  id: string;
+  latitude: number;
+  longitude: number;
+  recorded_at: string;
+  movement_mode: 'walking' | 'vehicle' | 'stationary' | 'unknown' | null;
+}
 
 export const useTripHistory = () => {
   const [trips, setTrips] = useState<CompletedJourney[]>([]);
@@ -111,6 +120,17 @@ export const useTripHistory = () => {
     }
   };
 
+  const loadTrackPoints = async (completedJourneyId: string): Promise<TripTrackPoint[]> => {
+    const { data, error } = await supabase
+      .from('journey_track_points')
+      .select('id, latitude, longitude, recorded_at, movement_mode')
+      .eq('completed_journey_id', completedJourneyId)
+      .order('recorded_at', { ascending: true });
+
+    if (error) throw error;
+    return (data || []) as TripTrackPoint[];
+  };
+
   const deleteTrip = async (tripId: string) => {
     try {
       const { error } = await supabase
@@ -142,6 +162,7 @@ export const useTripHistory = () => {
     refresh: fetchTripHistory,
     addRating,
     deleteTrip,
+    loadTrackPoints,
     loadMore: (limit: number) => fetchTripHistory(limit, trips.length),
   };
 };

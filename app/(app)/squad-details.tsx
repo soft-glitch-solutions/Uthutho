@@ -74,7 +74,8 @@ export default function SquadDetailsScreen() {
             points
           )
         `)
-        .eq('squad_id', id);
+        .eq('squad_id', id)
+        .or('status.eq.accepted,status.is.null');
 
       if (membersError) throw membersError;
       setMembers(membersData || []);
@@ -85,6 +86,9 @@ export default function SquadDetailsScreen() {
           .from('squad_members')
           .select('squad_id, status')
           .eq('user_id', profile.id)
+          .or('status.eq.accepted,status.is.null')
+          .order('joined_at', { ascending: false })
+          .limit(1)
           .maybeSingle();
         
         setUserMembership(membership);
@@ -109,14 +113,9 @@ export default function SquadDetailsScreen() {
 
     try {
       setJoining(true);
-      const { error } = await supabase
-        .from('squad_members')
-        .insert({
-          squad_id: squad.id,
-          user_id: profile.id,
-          role: 'member',
-          status: 'accepted'
-        });
+      const { error } = await supabase.rpc('join_squad', {
+        target_squad_id: squad.id,
+      });
 
       if (error) throw error;
       
@@ -124,7 +123,7 @@ export default function SquadDetailsScreen() {
       fetchDetails();
     } catch (err) {
       console.error('Error joining squad:', err);
-      Alert.alert('Error', 'Failed to join squad.');
+      Alert.alert('Error', err instanceof Error ? err.message : 'Failed to join squad.');
     } finally {
       setJoining(false);
     }

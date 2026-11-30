@@ -374,18 +374,30 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
 
     const existingScript = document.querySelector('#uthutho-home-gmaps');
     let pollInterval: any = null;
+    const loadTimeout = setTimeout(() => {
+      if (pollInterval) clearInterval(pollInterval);
+      console.warn('Google Maps did not become ready; using the fallback map.');
+      setGoogleAuthWarning('Google Maps did not become ready — using fallback map');
+      setUseFallbackMap(true);
+    }, 15000);
+
     if (existingScript) {
       pollInterval = setInterval(() => {
         if ((window as any).google?.maps?.Map) {
           clearInterval(pollInterval);
+          clearTimeout(loadTimeout);
           setMapsReady(true);
         }
       }, 100);
-      return () => clearInterval(pollInterval);
+      return () => {
+        clearInterval(pollInterval);
+        clearTimeout(loadTimeout);
+      };
     }
 
     const callbackName = 'initUthuthoHomeMap';
     (window as any)[callbackName] = () => {
+      clearTimeout(loadTimeout);
       setMapsReady(true);
     };
 
@@ -395,6 +407,7 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
     script.async = true;
     script.defer = true;
     script.onerror = () => {
+      clearTimeout(loadTimeout);
       console.warn('Failed to load Google Maps JS script; using fallback map.');
       setGoogleAuthWarning('Google Maps script failed to load — using fallback map');
       setUseFallbackMap(true);
@@ -403,6 +416,7 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
 
     return () => {
       if (pollInterval) clearInterval(pollInterval);
+      clearTimeout(loadTimeout);
     };
   }, [apiKey]);
 
@@ -542,9 +556,10 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
       if (!hasCenteredInitiallyRef.current) {
         hasCenteredInitiallyRef.current = true;
         map.panTo(pos);
-        map.setZoom(15);
+        map.setZoom(followUser ? 17 : 15);
       } else if (followUser) {
         map.panTo(pos);
+        if (map.getZoom() !== 17) map.setZoom(17);
       }
     } catch (err) {
       console.warn('Google Maps user marker error, using fallback map:', err);
@@ -783,7 +798,7 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
     if (!map || !gmaps) return;
     const requestId = ++journeyRouteRequestRef.current;
     const path = journeyPath.map((point) => ({ lat: point.latitude, lng: point.longitude }));
-    if (path.length > 1 && journeyPathKey !== lastJourneyFitKeyRef.current) {
+    if (!followUser && path.length > 1 && journeyPathKey !== lastJourneyFitKeyRef.current) {
       lastJourneyFitKeyRef.current = journeyPathKey;
       const bounds = new gmaps.LatLngBounds();
       path.forEach((point) => bounds.extend(point));
@@ -861,7 +876,7 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
     };
     requestNextSegment();
     return () => { journeyRouteRequestRef.current += 1; };
-  }, [journeyPathKey, journeyTransportType, mapsReady, useFallbackMap]);
+  }, [journeyPathKey, journeyTransportType, mapsReady, useFallbackMap, followUser]);
 
   if (useFallbackMap) {
     return (
@@ -1083,9 +1098,9 @@ function buildLeafletHtml(isDark: boolean): string {
 
         if (!hasInitialCenter) {
           hasInitialCenter = true;
-          map.setView(ll, 15, { animate: false });
+          map.setView(ll, state.followUser ? 17 : 15, { animate: false });
         } else if (state.followUser) {
-          map.panTo(ll, { animate: true, duration: 0.6 });
+          map.setView(ll, 17, { animate: true, duration: 0.6 });
         }
       }
 
@@ -1217,7 +1232,7 @@ function buildLeafletHtml(isDark: boolean): string {
       const routeKey = routePoints.map((point) => point.join(',')).join('|') + ':' + (state.journeyTransportType || '');
       if (routeKey !== journeyRouteKey) {
         journeyRouteKey = routeKey;
-        if (routePoints.length > 1 && routeKey !== lastJourneyFitKey) {
+        if (!state.followUser && routePoints.length > 1 && routeKey !== lastJourneyFitKey) {
           lastJourneyFitKey = routeKey;
           map.fitBounds(L.latLngBounds(routePoints), { padding: [72, 72], maxZoom: 15 });
           hasInitialCenter = true;
@@ -1396,7 +1411,7 @@ function buildMobileGoogleHtml(apiKey: string, isDark: boolean): string {
       const key = points.map(function(point) { return point.lat + ',' + point.lng; }).join('|') + ':' + (state.journeyTransportType || '');
       if (key === journeyRouteKey) return;
       journeyRouteKey = key;
-      if (points.length > 1 && key !== lastJourneyFitKey) {
+      if (!state.followUser && points.length > 1 && key !== lastJourneyFitKey) {
         lastJourneyFitKey = key;
         const bounds = new google.maps.LatLngBounds();
         points.forEach(function(point) { bounds.extend(point); });
@@ -1546,9 +1561,10 @@ function buildMobileGoogleHtml(apiKey: string, isDark: boolean): string {
         if (!hasCentered) {
           hasCentered = true;
           map.panTo(pos);
-          map.setZoom(15);
+          map.setZoom(state.followUser ? 17 : 15);
         } else if (state.followUser) {
           map.panTo(pos);
+          if (map.getZoom() !== 17) map.setZoom(17);
         }
       }
 
@@ -1749,6 +1765,7 @@ const WazeLeafletMap: React.FC<WazeHomeMapProps> = ({
   const webViewRef = useRef<any>(null);
   const iframeRef = useRef<any>(null);
   const [ready, setReady] = useState(false);
+  const [useMobileLeafletFallback, setUseMobileLeafletFallback] = useState(false);
   const onViewportChangeRef = useRef(onViewportChange);
   onViewportChangeRef.current = onViewportChange;
   const onSelectHubRef = useRef(onSelectHub);
@@ -1756,15 +1773,24 @@ const WazeLeafletMap: React.FC<WazeHomeMapProps> = ({
 
   const apiKey = getHomeMapApiKey();
   const html = useMemo(() => {
-    if (Platform.OS !== 'web' && apiKey) {
+    if (Platform.OS !== 'web' && apiKey && !useMobileLeafletFallback) {
       return buildMobileGoogleHtml(apiKey, isDark);
     }
     return buildLeafletHtml(isDark);
-  }, [apiKey, isDark]);
+  }, [apiKey, isDark, useMobileLeafletFallback]);
 
   useEffect(() => {
     setReady(false);
   }, [html]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web' || !apiKey || useMobileLeafletFallback || ready) return;
+    const timeout = setTimeout(() => {
+      console.warn('Google Maps did not become ready in the mobile map; switching to the fallback map.');
+      setUseMobileLeafletFallback(true);
+    }, 12000);
+    return () => clearTimeout(timeout);
+  }, [apiKey, ready, useMobileLeafletFallback]);
 
   // Listen to iframe postMessage when used as web fallback
   useEffect(() => {
@@ -1873,12 +1899,28 @@ const WazeLeafletMap: React.FC<WazeHomeMapProps> = ({
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <WebView
+        key={useMobileLeafletFallback ? 'leaflet-fallback' : 'google-map'}
         ref={webViewRef}
         originWhitelist={['*']}
         source={{ html }}
         style={styles.webView}
         javaScriptEnabled
         domStorageEnabled
+        onError={() => {
+          if (Platform.OS !== 'web' && apiKey && !useMobileLeafletFallback) {
+            setUseMobileLeafletFallback(true);
+          }
+        }}
+        onHttpError={(event: any) => {
+          if (
+            Platform.OS !== 'web' &&
+            apiKey &&
+            !useMobileLeafletFallback &&
+            event.nativeEvent.statusCode >= 400
+          ) {
+            setUseMobileLeafletFallback(true);
+          }
+        }}
         onMessage={(event: any) => {
           try {
             const data = JSON.parse(event.nativeEvent.data);

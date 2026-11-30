@@ -36,6 +36,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 // Components
 import { MySquadTab } from '@/components/squads/MySquadTab';
+import type { SquadCoverageCell } from '@/components/maps/TripTrackMap';
 import { DiscoveryTab } from '@/components/squads/DiscoveryTab';
 import { LeaderboardTab } from '@/components/squads/LeaderboardTab';
 import { CreateSquadModal } from '@/components/squads/CreateSquadModal';
@@ -53,6 +54,7 @@ type Squad = {
   level: number;
   avatar_url: string;
   invite_code: string;
+  owner_id?: string | null;
   member_count?: number;
 };
 
@@ -88,6 +90,9 @@ export default function SquadsScreen() {
   const [squad, setSquad] = useState<Squad | null>(null);
   const [members, setMembers] = useState<SquadMember[]>([]);
   const [posts, setPosts] = useState<SquadPost[]>([]);
+  const [coverageCells, setCoverageCells] = useState<SquadCoverageCell[]>([]);
+  const [coverageLoading, setCoverageLoading] = useState(false);
+  const [coverageUnavailable, setCoverageUnavailable] = useState(false);
   const [allSquads, setAllSquads] = useState<Squad[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<'my-squad' | 'discovery' | 'leaderboard'>('discovery');
@@ -142,6 +147,7 @@ export default function SquadsScreen() {
     if (!profile?.id) {
       console.log('⚠️ No profile ID, fetching only discovery squads...');
       await fetchAllSquads(searchQuery);
+      setLoading(false);
       return;
     }
 
@@ -158,6 +164,9 @@ export default function SquadsScreen() {
           squads (*)
         `)
         .eq('user_id', profile.id)
+        .or('status.eq.accepted,status.is.null')
+        .order('joined_at', { ascending: false })
+        .limit(1)
         .maybeSingle();
 
       console.log('📊 Membership fetch result:', {
@@ -171,11 +180,11 @@ export default function SquadsScreen() {
         throw memError;
       }
 
-      // Fix: Handle null status as 'accepted' for now to allow user access
-      const isActiveMember = memberInfo && memberInfo.squads && (memberInfo.status === 'accepted' || memberInfo.status === null);
+      const squadData = Array.isArray(memberInfo?.squads)
+        ? memberInfo.squads[0]
+        : memberInfo?.squads;
 
-      if (isActiveMember) {
-        const squadData = memberInfo.squads;
+      if (memberInfo && squadData && (memberInfo.status === 'accepted' || memberInfo.status === null)) {
         console.log('✅ Squad found:', squadData.name);
         setSquad(squadData);
 
@@ -193,7 +202,9 @@ export default function SquadsScreen() {
               points
             )
           `)
-          .eq('squad_id', memberInfo.squad_id);
+          .eq('squad_id', memberInfo.squad_id)
+          .or('status.eq.accepted,status.is.null')
+          .order('joined_at', { ascending: true });
 
         if (membersError) {
           console.error('❌ Members fetch error:', membersError);
@@ -220,11 +231,35 @@ export default function SquadsScreen() {
         } else {
           setPosts(postsData as any);
         }
+
+        setCoverageLoading(true);
+        setCoverageUnavailable(false);
+        try {
+          const { data: coverageData, error: coverageError } = await supabase.rpc(
+            'get_squad_area_coverage',
+            { target_squad_id: memberInfo.squad_id }
+          );
+          if (coverageError) throw coverageError;
+          setCoverageCells((coverageData || []).map((cell: any) => ({
+            latitude: Number(cell.cell_latitude),
+            longitude: Number(cell.cell_longitude),
+            trip_count: Number(cell.trip_count),
+            member_count: Number(cell.member_count),
+          })));
+        } catch (coverageError) {
+          console.error('Error fetching squad area coverage:', coverageError);
+          setCoverageCells([]);
+          setCoverageUnavailable(true);
+        } finally {
+          setCoverageLoading(false);
+        }
       } else {
         // Not an active member of any squad
         setSquad(null);
         setMembers([]);
         setPosts([]);
+        setCoverageCells([]);
+        setCoverageUnavailable(false);
       }
 
       await fetchAllSquads(searchQuery);
@@ -307,12 +342,13 @@ export default function SquadsScreen() {
           {
             text: 'Join',
             onPress: async () => {
-              const { error: joinError } = await supabase
-                .from('squad_members')
-                .insert({ squad_id: targetSquad.id, user_id: profile?.id, role: 'member', status: 'accepted' });
+              const { error: joinError } = await supabase.rpc('join_squad', {
+                target_squad_id: targetSquad.id,
+              });
 
               if (joinError) {
-                Alert.alert('Error', 'Could not join squad. You might already be in a squad.');
+                console.error('Error joining squad:', joinError);
+                Alert.alert('Error', joinError.message || 'Could not join this squad.');
               } else {
                 fetchSquadData();
               }
@@ -341,16 +377,20 @@ export default function SquadsScreen() {
           onPress: async () => {
             try {
               setLoading(true);
-              const { error } = await supabase
-                .from('squad_members')
-                .delete()
-                .eq('squad_id', squad.id)
-                .eq('user_id', profile.id);
+              const wasOwner = squad.owner_id === profile.id;
+              const { data: successorId, error } = await supabase.rpc('leave_squad', {
+                target_squad_id: squad.id,
+              });
 
               if (error) throw error;
 
-              Alert.alert('Left Squad', `You have left ${squad.name}.`);
-              fetchSquadData();
+              const resultMessage = wasOwner
+                ? successorId
+                  ? `You have left ${squad.name}. Leadership has been transferred to another member.`
+                  : `You have left ${squad.name}. The empty squad has been closed.`
+                : `You have left ${squad.name}.`;
+              Alert.alert('Left Squad', resultMessage);
+              await fetchSquadData();
             } catch (err) {
               console.error('Error leaving squad:', err);
               Alert.alert('Error', 'Failed to leave squad.');
@@ -377,16 +417,15 @@ export default function SquadsScreen() {
           onPress: async () => {
             try {
               setLoading(true);
-              const { error } = await supabase
-                .from('squad_members')
-                .delete()
-                .eq('squad_id', squad.id)
-                .eq('user_id', member.user_id);
+              const { error } = await supabase.rpc('remove_squad_member', {
+                target_squad_id: squad.id,
+                target_user_id: member.user_id,
+              });
 
               if (error) throw error;
 
               Alert.alert('Member Removed', `${member.profiles?.first_name} has been removed.`);
-              fetchSquadData();
+              await fetchSquadData();
             } catch (err) {
               console.error('Error removing member:', err);
               Alert.alert('Error', 'Failed to remove member.');
@@ -415,33 +454,22 @@ export default function SquadsScreen() {
     try {
       setCreating(true);
 
-      const { error: pointError } = await supabase
-        .from('profiles')
-        .update({ points: profile.points - 1000 })
-        .eq('id', profile.id);
-
-      if (pointError) throw pointError;
-
-      const { data, error } = await supabase
-        .from('squads')
-        .insert({
-          name: newSquadName.trim(),
-          owner_id: profile.id,
-          description: 'Our elite travel squad'
-        })
-        .select()
-        .single();
-
+      const { data, error } = await supabase.rpc('create_squad', {
+        p_name: newSquadName.trim(),
+      });
       if (error) throw error;
+      const result = Array.isArray(data) ? data[0] : data;
+      if (!result?.created_squad_id) {
+        throw new Error('Squad was not created. Please try again.');
+      }
 
-      updateProfile({ points: profile.points - 1000 });
-
+      updateProfile({ points: result.remaining_points });
       setShowCreateModal(false);
       setNewSquadName('');
-      fetchSquadData();
+      await fetchSquadData();
     } catch (err) {
       console.error('Error creating squad:', err);
-      Alert.alert('Error', 'Failed to create squad.');
+      Alert.alert('Error', err instanceof Error ? err.message : 'Failed to create squad.');
     } finally {
       setCreating(false);
     }
@@ -459,26 +487,18 @@ export default function SquadsScreen() {
     try {
       setContributing(true);
 
-      const { error: userError } = await supabase
-        .from('profiles')
-        .update({ points: profile.points - amount })
-        .eq('id', profile.id);
+      const { data: pointsRemaining, error } = await supabase.rpc('contribute_squad_points', {
+        target_squad_id: squad.id,
+        points_to_add: amount,
+      });
+      if (error) throw error;
 
-      if (userError) throw userError;
-
-      const { error: squadError } = await supabase
-        .from('squads')
-        .update({ points: (squad.points || 0) + amount })
-        .eq('id', squad.id);
-
-      if (squadError) throw squadError;
-
-      updateProfile({ points: profile.points - amount });
+      updateProfile({ points: Number(pointsRemaining) });
 
       Alert.alert('Contribution Successful', `You contributed ${amount} points to ${squad.name}!`);
       setShowContributeModal(false);
       setContributionAmount('');
-      fetchSquadData();
+      await fetchSquadData();
     } catch (err) {
       console.error('Error contributing points:', err);
       Alert.alert('Error', 'Failed to process contribution.');
@@ -531,7 +551,7 @@ export default function SquadsScreen() {
   };
 
   if (loading && !squad && allSquads.length === 0) {
-    return <SquadsSkeleton />;
+    return <SquadsSkeleton colors={colors} />;
   }
 
   return (
@@ -620,6 +640,9 @@ export default function SquadsScreen() {
             squad={squad}
             members={members}
             posts={posts}
+            coverageCells={coverageCells}
+            coverageLoading={coverageLoading}
+            coverageUnavailable={coverageUnavailable}
             profile={profile}
             isLeader={isLeader}
             onShareInvite={handleShareInvite}

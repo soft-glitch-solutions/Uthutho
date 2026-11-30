@@ -27,7 +27,9 @@ const SquadsSection = ({ userId, colors }: SquadsSectionProps) => {
         .from('squad_members')
         .select('squad_id')
         .eq('user_id', userId)
-        .eq('status', 'accepted')
+        .or('status.eq.accepted,status.is.null')
+        .order('joined_at', { ascending: false })
+        .limit(1)
         .maybeSingle();
 
       if (membership) {

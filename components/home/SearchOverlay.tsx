@@ -369,6 +369,8 @@ const SearchOverlay = ({ visible, onClose, initialY = 160, onAddressSelected }: 
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [successMessage, setSuccessMessage] = useState('');
   const [isSearchFocused, setIsSearchFocused] = useState(false);
+  const isSearchFocusedRef = useRef(isSearchFocused);
+  isSearchFocusedRef.current = isSearchFocused;
 
   // Save address modal state
   const [showSaveModal, setShowSaveModal] = useState(false);
@@ -390,8 +392,6 @@ const SearchOverlay = ({ visible, onClose, initialY = 160, onAddressSelected }: 
     recentsY: new Animated.Value(200),
     suggestedY: new Animated.Value(250),
   }).current;
-
-  console.log('🎨 SearchOverlay visible:', visible, 'isSearchFocused:', isSearchFocused);
 
   // Get current user and load profile data
   const loadUserProfile = useCallback(async () => {
@@ -781,7 +781,7 @@ const SearchOverlay = ({ visible, onClose, initialY = 160, onAddressSelected }: 
     }
   };
 
-  const handleClose = () => {
+  const handleClose = useCallback(() => {
     console.log('❌ Closing search overlay');
     setIsSearchFocused(false);
     Animated.parallel([
@@ -791,38 +791,40 @@ const SearchOverlay = ({ visible, onClose, initialY = 160, onAddressSelected }: 
       setSearchQuery('');
       onClose();
     });
-  };
+  }, [anims, initialY, onClose]);
 
   useEffect(() => {
-    if (visible) {
-      console.log('🔓 Search overlay opened');
-      getUserLocation();
-      Animated.parallel([
-        Animated.timing(anims.opacity, { toValue: 1, duration: 250 }),
-        Animated.spring(anims.searchBarY, { toValue: 0, tension: 50, friction: 9 }),
-        Animated.spring(anims.contentY, { toValue: 0, tension: 40, friction: 8 }),
-        Animated.stagger(60, [
-          Animated.spring(anims.shortcutsY, { toValue: 0, tension: 35, friction: 8 }),
-          Animated.spring(anims.recentsY, { toValue: 0, tension: 35, friction: 8 }),
-          Animated.spring(anims.suggestedY, { toValue: 0, tension: 35, friction: 8 }),
-        ])
-      ]).start();
+    if (!visible) return;
 
-      const backHandler = BackHandler.addEventListener('hardwareBackPress', () => {
-        if (isSearchFocused) {
-          setIsSearchFocused(false);
-          return true;
-        }
-        handleClose();
+    console.log('🔓 Search overlay opened');
+    getUserLocation();
+    loadRecentSearches();
+    Animated.parallel([
+      Animated.timing(anims.opacity, { toValue: 1, duration: 250 }),
+      Animated.spring(anims.searchBarY, { toValue: 0, tension: 50, friction: 9 }),
+      Animated.spring(anims.contentY, { toValue: 0, tension: 40, friction: 8 }),
+      Animated.stagger(60, [
+        Animated.spring(anims.shortcutsY, { toValue: 0, tension: 35, friction: 8 }),
+        Animated.spring(anims.recentsY, { toValue: 0, tension: 35, friction: 8 }),
+        Animated.spring(anims.suggestedY, { toValue: 0, tension: 35, friction: 8 }),
+      ])
+    ]).start();
+
+    const backHandler = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (isSearchFocusedRef.current) {
+        setIsSearchFocused(false);
         return true;
-      });
+      }
+      handleClose();
+      return true;
+    });
 
-      loadRecentSearches();
-      loadUserProfile();
+    return () => backHandler.remove();
+  }, [visible, handleClose, getUserLocation, loadRecentSearches, anims]);
 
-      return () => backHandler.remove();
-    }
-  }, [visible, user]);
+  useEffect(() => {
+    if (visible) loadUserProfile();
+  }, [visible, loadUserProfile]);
 
   useEffect(() => {
     (async () => {
@@ -1643,4 +1645,4 @@ const styles = StyleSheet.create({
   },
 });
 
-export default SearchOverlay;
+export default React.memo(SearchOverlay);

@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, Image, StyleSheet } from 'react-native';
+import { View, Text, TouchableOpacity, Image, StyleSheet, ActivityIndicator } from 'react-native';
 import { 
   ShieldCheck, 
   Star, 
@@ -14,11 +14,15 @@ import {
   MoreVertical
 } from 'lucide-react-native';
 import Animated, { FadeInDown, FadeInUp, FadeInRight } from 'react-native-reanimated';
+import TripTrackMap, { type SquadCoverageCell } from '@/components/maps/TripTrackMap';
 
 interface MySquadTabProps {
   squad: any;
   members: any[];
   posts: any[];
+  coverageCells: SquadCoverageCell[];
+  coverageLoading: boolean;
+  coverageUnavailable: boolean;
   profile: any;
   isLeader: boolean;
   onShareInvite: () => void;
@@ -34,6 +38,9 @@ export const MySquadTab = ({
   squad,
   members,
   posts,
+  coverageCells,
+  coverageLoading,
+  coverageUnavailable,
   profile,
   isLeader,
   onShareInvite,
@@ -78,6 +85,32 @@ export const MySquadTab = ({
             <Text style={styles.contributeBtnText}>CONTRIBUTE POINTS</Text>
           </TouchableOpacity>
         </View>
+      </View>
+
+      <View style={[styles.section, styles.coverageSection]}>
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>AREAS COVERED</Text>
+          <Text style={styles.sectionCount}>{coverageCells.length} areas</Text>
+        </View>
+        <Text style={styles.coverageCaption}>
+          Completed journeys are grouped into approximate 1 km areas. Exact trip routes stay private.
+        </Text>
+        {coverageLoading ? (
+          <View style={styles.coverageEmpty}>
+            <ActivityIndicator color={BRAND_COLOR} />
+            <Text style={styles.emptyText}>Loading squad coverage...</Text>
+          </View>
+        ) : coverageUnavailable ? (
+          <View style={styles.coverageEmpty}>
+            <Text style={styles.emptyText}>Coverage data is unavailable. Apply the squad coverage migration and try again.</Text>
+          </View>
+        ) : coverageCells.length > 0 ? (
+          <TripTrackMap mode="coverage" coverageCells={coverageCells} height={250} />
+        ) : (
+          <View style={styles.coverageEmpty}>
+            <Text style={styles.emptyText}>No recorded areas yet. Complete a tracked journey to add coverage.</Text>
+          </View>
+        )}
       </View>
 
       <View style={styles.actionBar}>
@@ -324,6 +357,24 @@ const styles = StyleSheet.create({
   },
   section: {
     marginTop: 32,
+  },
+  coverageSection: {
+    marginTop: 24,
+  },
+  coverageCaption: {
+    color: '#666',
+    fontSize: 12,
+    lineHeight: 18,
+    marginBottom: 12,
+  },
+  coverageEmpty: {
+    minHeight: 120,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    padding: 18,
+    backgroundColor: '#111',
+    borderRadius: 18,
   },
   sectionHeader: {
     flexDirection: 'row',

@@ -30,7 +30,8 @@ import {
   BarChart3,
   Route as RouteIcon
 } from 'lucide-react-native';
-import { useTripHistory, CompletedJourney } from '@/hook/useTripHistory';
+import { useTripHistory, CompletedJourney, TripTrackPoint } from '@/hook/useTripHistory';
+import TripTrackMap from '@/components/maps/TripTrackMap';
 import { format } from 'date-fns';
 
 const BRAND_COLOR = '#1ea2b1';
@@ -74,12 +75,16 @@ const TripsSkeleton = () => {
 
 export default function TripHistoryScreen() {
   const router = useRouter();
-  const { trips, loading, stats, refresh, addRating } = useTripHistory();
+  const { trips, loading, stats, refresh, addRating, loadTrackPoints } = useTripHistory();
   const [refreshing, setRefreshing] = useState(false);
   const [selectedTrip, setSelectedTrip] = useState<CompletedJourney | null>(null);
+  const [trackPoints, setTrackPoints] = useState<TripTrackPoint[]>([]);
+  const [trackLoading, setTrackLoading] = useState(false);
+  const [trackError, setTrackError] = useState(false);
   const [showRatingModal, setShowRatingModal] = useState(false);
   const [rating, setRating] = useState(0);
   const [notes, setNotes] = useState('');
+  const trackRequestId = useRef(0);
 
   const onRefresh = async () => { setRefreshing(true); await refresh(); setRefreshing(false); };
 
@@ -93,11 +98,25 @@ export default function TripHistoryScreen() {
     return Object.entries(groups).sort((a, b) => new Date(b[1][0].completed_at).getTime() - new Date(a[1][0].completed_at).getTime());
   }, [trips]);
 
-  const handleRateTrip = (trip: CompletedJourney) => {
+  const handleRateTrip = async (trip: CompletedJourney) => {
+    const requestId = ++trackRequestId.current;
     setSelectedTrip(trip);
     setRating(trip.rating || 0);
     setNotes(trip.notes || '');
+    setTrackPoints([]);
+    setTrackError(false);
+    setTrackLoading(true);
     setShowRatingModal(true);
+
+    try {
+      const points = await loadTrackPoints(trip.id);
+      if (requestId === trackRequestId.current) setTrackPoints(points);
+    } catch (error) {
+      console.error('Error loading trip route:', error);
+      if (requestId === trackRequestId.current) setTrackError(true);
+    } finally {
+      if (requestId === trackRequestId.current) setTrackLoading(false);
+    }
   };
 
   if (loading && !refreshing) return <TripsSkeleton />;
@@ -187,13 +206,46 @@ export default function TripHistoryScreen() {
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Rate Trip</Text>
+              <Text style={styles.modalTitle}>Trip Details</Text>
               <TouchableOpacity onPress={() => setShowRatingModal(false)}><X size={24} color="#FFF" /></TouchableOpacity>
             </View>
             {selectedTrip && (
               <ScrollView showsVerticalScrollIndicator={false}>
                 <Text style={styles.modalRoute}>{selectedTrip.route_name}</Text>
                 <Text style={styles.modalDate}>{format(new Date(selectedTrip.completed_at), 'PPP')}</Text>
+
+                <View style={styles.trackSection}>
+                  <Text style={styles.trackSectionTitle}>RECORDED ROUTE</Text>
+                  {trackLoading ? (
+                    <View style={styles.trackMessage}>
+                      <ActivityIndicator color={BRAND_COLOR} />
+                      <Text style={styles.trackMessageText}>Loading your route...</Text>
+                    </View>
+                  ) : trackError ? (
+                    <Text style={styles.trackMessageText}>Route data is unavailable. Try again later.</Text>
+                  ) : trackPoints.length > 0 ? (
+                    <>
+                      <TripTrackMap mode="track" trackPoints={trackPoints} height={220} />
+                      <View style={styles.trackLegend}>
+                        <View style={styles.trackLegendItem}>
+                          <View style={[styles.trackLegendSwatch, { backgroundColor: '#f97316' }]} />
+                          <Text style={styles.trackCaption}>Walking</Text>
+                        </View>
+                        <View style={styles.trackLegendItem}>
+                          <View style={[styles.trackLegendSwatch, { backgroundColor: '#1ea2b1' }]} />
+                          <Text style={styles.trackCaption}>Transport / other movement</Text>
+                        </View>
+                      </View>
+                      <Text style={styles.trackCaption}>
+                        This route is visible only to you. {trackPoints.length} location points recorded.
+                      </Text>
+                    </>
+                  ) : (
+                    <Text style={styles.trackMessageText}>
+                      No route was recorded for this trip. New trips record GPS points while the app is open and you are travelling.
+                    </Text>
+                  )}
+                </View>
                 
                 <View style={styles.starsBox}>
                   {[1, 2, 3, 4, 5].map(s => (
@@ -266,6 +318,14 @@ const styles = StyleSheet.create({
   modalTitle: { fontSize: 24, fontWeight: '900', color: '#FFF', fontStyle: 'italic' },
   modalRoute: { fontSize: 20, fontWeight: 'bold', color: '#FFF', fontStyle: 'italic', marginBottom: 4 },
   modalDate: { fontSize: 14, fontWeight: '600', color: '#444', marginBottom: 32 },
+  trackSection: { marginBottom: 28, gap: 10 },
+  trackSectionTitle: { fontSize: 10, fontWeight: '900', color: '#666', letterSpacing: 1.5 },
+  trackMessage: { minHeight: 120, alignItems: 'center', justifyContent: 'center', gap: 10, backgroundColor: '#080808', borderRadius: 16 },
+  trackMessageText: { color: '#888', fontSize: 12, lineHeight: 18 },
+  trackCaption: { color: '#666', fontSize: 11 },
+  trackLegend: { flexDirection: 'row', flexWrap: 'wrap', gap: 14 },
+  trackLegendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  trackLegendSwatch: { width: 10, height: 10, borderRadius: 5 },
   starsBox: { flexDirection: 'row', justifyContent: 'center', gap: 12, marginBottom: 32 },
   notesInput: { backgroundColor: '#000', borderRadius: 20, padding: 20, color: '#FFF', fontWeight: '600', fontSize: 15, height: 120, textAlignVertical: 'top', borderWidth: 1, borderColor: '#222', marginBottom: 24 },
   submitBtn: { backgroundColor: BRAND_COLOR, height: 64, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
