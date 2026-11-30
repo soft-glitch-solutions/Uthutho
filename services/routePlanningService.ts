@@ -78,6 +78,194 @@ interface RoutePlan {
   message?: string;
 }
 
+export interface TransitRouteOption {
+  id: string;
+  routeId: string;
+  routeName: string;
+  transportType: string;
+  cost: number;
+  originStop: { id: string; name: string; latitude: number; longitude: number };
+  destinationStop: { id: string; name: string; latitude: number; longitude: number };
+  originDistanceKm: number;
+  destinationDistanceKm: number;
+  path: Array<{ latitude: number; longitude: number }>;
+}
+
+export interface TransitRouteSearchResult {
+  options: TransitRouteOption[];
+  closestOriginStop: { name: string; distanceKm: number } | null;
+  closestDestinationStop: { name: string; distanceKm: number } | null;
+}
+
+export async function findTransitRouteOptions(
+  from: { latitude: number; longitude: number },
+  to: { latitude: number; longitude: number }
+): Promise<TransitRouteSearchResult> {
+  const { data: stops, error: stopsError } = await supabase
+    .from('stops')
+    .select('id, name, latitude, longitude');
+  if (stopsError) throw stopsError;
+
+  const getNearbyStops = (location: { latitude: number; longitude: number }) =>
+    (stops || [])
+      .map((stop: any) => ({
+        ...stop,
+        latitude: Number(stop.latitude),
+        longitude: Number(stop.longitude),
+        distanceKm: calculateDistance(
+          location.latitude,
+          location.longitude,
+          Number(stop.latitude),
+          Number(stop.longitude)
+        ),
+      }))
+      .filter((stop: any) =>
+        Number.isFinite(stop.latitude) &&
+        Number.isFinite(stop.longitude) &&
+        stop.distanceKm <= 5
+      )
+      .sort((a: any, b: any) => a.distanceKm - b.distanceKm)
+      .slice(0, 8);
+
+  const originStops = getNearbyStops(from);
+  const destinationStops = getNearbyStops(to);
+  const closestOriginStop = originStops[0]
+    ? { name: originStops[0].name, distanceKm: originStops[0].distanceKm }
+    : null;
+  const closestDestinationStop = destinationStops[0]
+    ? { name: destinationStops[0].name, distanceKm: destinationStops[0].distanceKm }
+    : null;
+
+  if (originStops.length === 0 || destinationStops.length === 0) {
+    return { options: [], closestOriginStop, closestDestinationStop };
+  }
+
+  const candidateStops = [...originStops, ...destinationStops];
+  const { data: endpointRoutes, error: endpointRoutesError } = await supabase
+    .from('route_stops')
+    .select('route_id, stop_id, order_number, routes(id, name, transport_type, cost)')
+    .in('stop_id', candidateStops.map((stop: any) => stop.id));
+  if (endpointRoutesError) throw endpointRoutesError;
+
+  const originStopIds = new Set(originStops.map((stop: any) => stop.id));
+  const destinationStopIds = new Set(destinationStops.map((stop: any) => stop.id));
+  const originRoutes = new Set(
+    (endpointRoutes || [])
+      .filter((row: any) => originStopIds.has(row.stop_id))
+      .map((row: any) => row.route_id)
+  );
+  const destinationRoutes = new Set(
+    (endpointRoutes || [])
+      .filter((row: any) => destinationStopIds.has(row.stop_id))
+      .map((row: any) => row.route_id)
+  );
+  const sharedRouteIds = [...originRoutes].filter((routeId) => destinationRoutes.has(routeId));
+  if (sharedRouteIds.length === 0) {
+    return { options: [], closestOriginStop, closestDestinationStop };
+  }
+
+  const { data: routeStops, error: routeStopsError } = await supabase
+    .from('route_stops')
+    .select('route_id, stop_id, order_number, stops(id, name, latitude, longitude)')
+    .in('route_id', sharedRouteIds);
+  if (routeStopsError) throw routeStopsError;
+
+  const stopById = new Map(candidateStops.map((stop: any) => [stop.id, stop]));
+  const routeById = new Map<string, any>();
+  (endpointRoutes || []).forEach((row: any) => {
+    if (row.routes) routeById.set(row.route_id, row.routes);
+  });
+  const originStopIdsInOrder = new Map<string, number>();
+  const destinationStopIdsInOrder = new Map<string, number>();
+  (endpointRoutes || []).forEach((row: any) => {
+    if (originStopIds.has(row.stop_id)) originStopIdsInOrder.set(row.stop_id, row.order_number);
+    if (destinationStopIds.has(row.stop_id)) destinationStopIdsInOrder.set(row.stop_id, row.order_number);
+  });
+
+  const options: TransitRouteOption[] = [];
+  for (const routeId of sharedRouteIds) {
+    const route = routeById.get(routeId);
+    const transportType = String(route?.transport_type || '').trim();
+    if (!route || !/bus|train|rail|tram|metro|taxi|minibus/i.test(transportType)) continue;
+
+    const orderedStops = (routeStops || [])
+      .filter((row: any) => row.route_id === routeId && row.stops)
+      .map((row: any) => ({
+        id: row.stops.id,
+        name: row.stops.name,
+        latitude: Number(row.stops.latitude),
+        longitude: Number(row.stops.longitude),
+        orderNumber: Number(row.order_number),
+      }))
+      .filter((stop: any) =>
+        Number.isFinite(stop.latitude) && Number.isFinite(stop.longitude)
+      )
+      .sort((a: any, b: any) => a.orderNumber - b.orderNumber);
+
+    for (const [originStopId, originOrder] of originStopIdsInOrder) {
+      const originStop = stopById.get(originStopId);
+      if (!originStop) continue;
+      const originIndex = orderedStops.findIndex(
+        (stop: any) => stop.id === originStopId && stop.orderNumber === originOrder
+      );
+      if (originIndex < 0) continue;
+
+      for (const [destinationStopId, destinationOrder] of destinationStopIdsInOrder) {
+        const destinationStop = stopById.get(destinationStopId);
+        if (!destinationStop) continue;
+        const destinationIndex = orderedStops.findIndex(
+          (stop: any) => stop.id === destinationStopId && stop.orderNumber === destinationOrder
+        );
+        if (destinationIndex <= originIndex) continue;
+
+        options.push({
+          id: `${routeId}:${originStopId}:${destinationStopId}`,
+          routeId,
+          routeName: route.name || 'Public transport route',
+          transportType,
+          cost: Number(route.cost) || 0,
+          originStop: {
+            id: originStop.id,
+            name: originStop.name,
+            latitude: originStop.latitude,
+            longitude: originStop.longitude,
+          },
+          destinationStop: {
+            id: destinationStop.id,
+            name: destinationStop.name,
+            latitude: destinationStop.latitude,
+            longitude: destinationStop.longitude,
+          },
+          originDistanceKm: originStop.distanceKm,
+          destinationDistanceKm: destinationStop.distanceKm,
+          path: orderedStops
+            .slice(originIndex, destinationIndex + 1)
+            .map(({ latitude, longitude }: any) => ({ latitude, longitude })),
+        });
+      }
+    }
+  }
+
+  options.sort(
+    (a, b) =>
+      a.originDistanceKm + a.destinationDistanceKm -
+      (b.originDistanceKm + b.destinationDistanceKm)
+  );
+
+  const bestOptionByRoute = new Map<string, TransitRouteOption>();
+  options.forEach((option) => {
+    if (!bestOptionByRoute.has(option.routeId)) {
+      bestOptionByRoute.set(option.routeId, option);
+    }
+  });
+
+  return {
+    options: [...bestOptionByRoute.values()].slice(0, 8),
+    closestOriginStop,
+    closestDestinationStop,
+  };
+}
+
 // Find nearest stop to a location
 async function findNearestStop(
   lat: number,

@@ -21,13 +21,16 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ChevronRight,
   CloudSun,
+  Bus,
   Info,
   LocateFixed,
   Menu,
   Radar,
   RefreshCw,
   Search,
+  Train,
   User,
+  X,
 } from 'lucide-react-native';
 
 import ScreenTransition from '@/components/ScreenTransition';
@@ -41,6 +44,7 @@ import { useJourneyContext } from '@/context/JourneyContext';
 import { useTheme } from '@/context/ThemeContext';
 import { useTutorial } from '@/context/TutorialContext';
 import { supabase } from '@/lib/supabase';
+import { findTransitRouteOptions, TransitRouteSearchResult } from '@/services/routePlanningService';
 import { calculateDistance } from '@/utils/distance';
 import { STOP_PERIMETER_KM, STOP_PERIMETER_METERS } from '@/utils/mapConfig';
 
@@ -76,6 +80,10 @@ export default function HomeScreen() {
 
   const [userProfile, setUserProfile] = useState<any>(null);
   const [searchedLocation, setSearchedLocation] = useState<{ latitude: number; longitude: number; name: string; fullAddress: string } | null>(null);
+  const [transitSearchResult, setTransitSearchResult] = useState<TransitRouteSearchResult | null>(null);
+  const [selectedTransitRouteId, setSelectedTransitRouteId] = useState<string | null>(null);
+  const [transitRoutesLoading, setTransitRoutesLoading] = useState(false);
+  const [transitRoutesError, setTransitRoutesError] = useState<string | null>(null);
   const [weather, setWeather] = useState<{ temperature: number; apparentTemperature: number; label: string } | null>(null);
   const [selectedHub, setSelectedHub] = useState<HomeMapHub | null>(null);
   const [hubRoutes, setHubRoutes] = useState<any[]>([]);
@@ -593,6 +601,9 @@ export default function HomeScreen() {
 
   const handleAddressSelected = useCallback((address: { latitude: number; longitude: number; name: string; fullAddress: string }) => {
     setSearchedLocation(address);
+    setTransitSearchResult(null);
+    setSelectedTransitRouteId(null);
+    setTransitRoutesError(null);
     setSelectedStopId(null);
     setIsCardDismissed(true);
     fetchStopsInBounds({
@@ -602,6 +613,78 @@ export default function HomeScreen() {
       west: address.longitude - 0.06,
     });
   }, [fetchStopsInBounds]);
+
+  const searchedLatitude = searchedLocation?.latitude;
+  const searchedLongitude = searchedLocation?.longitude;
+  const userLatitude = userLocation?.lat;
+  const userLongitude = userLocation?.lng;
+
+  useEffect(() => {
+    if (
+      searchedLatitude === undefined ||
+      searchedLongitude === undefined ||
+      userLatitude === undefined ||
+      userLongitude === undefined
+    ) {
+      setTransitRoutesLoading(false);
+      setTransitSearchResult(null);
+      return;
+    }
+
+    let active = true;
+    setTransitRoutesLoading(true);
+    setTransitRoutesError(null);
+    findTransitRouteOptions(
+      { latitude: userLatitude, longitude: userLongitude },
+      { latitude: searchedLatitude, longitude: searchedLongitude }
+    )
+      .then((result) => {
+        if (!active) return;
+        setTransitSearchResult(result);
+        setSelectedTransitRouteId(result.options[0]?.id || null);
+      })
+      .catch((error) => {
+        console.error('Error finding transit routes:', error);
+        if (active) setTransitRoutesError('Could not load nearby public transport routes.');
+      })
+      .finally(() => {
+        if (active) setTransitRoutesLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [searchedLatitude, searchedLongitude, userLatitude, userLongitude]);
+
+  const selectedTransitRoute = useMemo(
+    () => transitSearchResult?.options.find((option) => option.id === selectedTransitRouteId) || null,
+    [transitSearchResult, selectedTransitRouteId]
+  );
+
+  const handleClearSearchedLocation = () => {
+    setSearchedLocation(null);
+    setTransitSearchResult(null);
+    setSelectedTransitRouteId(null);
+    setTransitRoutesError(null);
+  };
+
+  const handleOpenTransitDirections = () => {
+    if (!searchedLocation || !userLocation) return;
+    const url = new URL('https://www.google.com/maps/dir/');
+    url.searchParams.set('api', '1');
+    url.searchParams.set('origin', `${userLocation.lat},${userLocation.lng}`);
+    url.searchParams.set('destination', `${searchedLocation.latitude},${searchedLocation.longitude}`);
+    url.searchParams.set('travelmode', 'transit');
+    const type = selectedTransitRoute?.transportType.toLowerCase() || '';
+    if (type.includes('train') || type.includes('rail')) {
+      url.searchParams.set('transit_mode', 'train');
+    } else if (type.includes('bus')) {
+      url.searchParams.set('transit_mode', 'bus');
+    }
+    Linking.openURL(url.toString()).catch(() => {
+      Alert.alert('Directions Unavailable', 'Could not open Google Maps transit directions.');
+    });
+  };
 
   const weatherLatitude = searchedLocation?.latitude ?? userLocation?.lat;
   const weatherLongitude = searchedLocation?.longitude ?? userLocation?.lng;
@@ -720,8 +803,8 @@ export default function HomeScreen() {
             userAvatarUrl={userProfile?.avatar_url}
             stops={displayedStops}
             hubs={displayedHubs}
-            journeyPath={activeJourney ? journeyPath : []}
-            journeyTransportType={activeJourney?.routes?.transport_type || null}
+            journeyPath={activeJourney ? journeyPath : selectedTransitRoute?.path || []}
+            journeyTransportType={activeJourney?.routes?.transport_type || selectedTransitRoute?.transportType || null}
             followUser={!!activeJourney}
             focusLocation={!activeJourney && searchedLocation ? {
               latitude: searchedLocation.latitude,
@@ -774,9 +857,19 @@ export default function HomeScreen() {
                 style={[styles.searchPlaceholder, { color: colors.placeholder }]}
                 numberOfLines={1}
               >
-                Where to? Search stops...
+                {searchedLocation?.name || 'Where to? Search stops...'}
               </Text>
             </Pressable>
+
+            {searchedLocation && (
+              <Pressable
+                onPress={handleClearSearchedLocation}
+                style={styles.clearSearchButton}
+                accessibilityLabel="Clear destination"
+              >
+                <X size={17} color={colors.mutedText} />
+              </Pressable>
+            )}
 
             <Pressable
               onPress={() => router.push('/profile')}
@@ -928,6 +1021,107 @@ export default function HomeScreen() {
           ]}
           pointerEvents="box-none"
         >
+          {searchedLocation && (
+            <View style={[styles.destinationCard, { backgroundColor: surfaceBg, borderColor: colors.border }]}>
+              <View style={styles.destinationHeader}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.destinationEyebrow, { color: colors.primary }]}>YOUR TRIP</Text>
+                  <Text style={[styles.destinationTitle, { color: colors.text }]} numberOfLines={1}>
+                    Your location <Text style={{ color: colors.mutedText }}>to</Text> {searchedLocation.name}
+                  </Text>
+                </View>
+                <Pressable onPress={handleClearSearchedLocation} accessibilityLabel="Clear trip">
+                  <X size={19} color={colors.mutedText} />
+                </Pressable>
+              </View>
+
+              {transitRoutesLoading ? (
+                <View style={styles.transitLoading}>
+                  <ActivityIndicator size="small" color={colors.primary} />
+                  <Text style={[styles.destinationDetail, { color: colors.mutedText }]}>Finding nearby public transport...</Text>
+                </View>
+              ) : transitRoutesError ? (
+                <Text style={[styles.destinationDetail, { color: colors.mutedText }]}>{transitRoutesError}</Text>
+              ) : !userLocation ? (
+                <Text style={[styles.destinationDetail, { color: colors.mutedText }]}>
+                  Turn on location access to find your closest stop and routes.
+                </Text>
+              ) : transitSearchResult?.options.length ? (
+                <>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.routeOptions}>
+                    {transitSearchResult.options.map((option) => {
+                      const isSelected = option.id === selectedTransitRouteId;
+                      const isTrain = /train|rail|tram|metro/i.test(option.transportType);
+                      const ModeIcon = isTrain ? Train : Bus;
+                      return (
+                        <TouchableOpacity
+                          key={option.id}
+                          onPress={() => setSelectedTransitRouteId(option.id)}
+                          style={[
+                            styles.routeOption,
+                            {
+                              backgroundColor: isSelected ? colors.primary : `${colors.primary}12`,
+                              borderColor: isSelected ? colors.primary : colors.border,
+                            },
+                          ]}
+                        >
+                          <ModeIcon size={15} color={isSelected ? '#ffffff' : colors.primary} />
+                          <Text style={[styles.routeOptionText, { color: isSelected ? '#ffffff' : colors.text }]} numberOfLines={1}>
+                            {option.transportType} · {option.routeName}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+
+                  {selectedTransitRoute && (
+                    <View style={styles.tripSteps}>
+                      <Text style={[styles.destinationDetail, { color: colors.text }]} numberOfLines={1}>
+                        Walk {formatDistanceLabel(selectedTransitRoute.originDistanceKm * 1000)} to {selectedTransitRoute.originStop.name}
+                      </Text>
+                      <Text style={[styles.destinationDetail, { color: colors.text }]} numberOfLines={1}>
+                        Take {selectedTransitRoute.routeName} to {selectedTransitRoute.destinationStop.name}
+                        {selectedTransitRoute.cost > 0 ? ` · R${selectedTransitRoute.cost.toFixed(2)}` : ''}
+                      </Text>
+                      <Text style={[styles.destinationDetail, { color: colors.text }]} numberOfLines={1}>
+                        Walk {formatDistanceLabel(selectedTransitRoute.destinationDistanceKm * 1000)} to your destination
+                      </Text>
+                    </View>
+                  )}
+                  <Text style={[styles.transitDisclaimer, { color: colors.mutedText }]}>
+                    Stops and routes are from Uthutho’s route data. Live arrival times are not available.
+                  </Text>
+                </>
+              ) : (
+                <View>
+                  <Text style={[styles.destinationDetail, { color: colors.text }]}>
+                    No recorded bus, train or taxi route connects this location directly.
+                  </Text>
+                  {transitSearchResult?.closestOriginStop && (
+                    <Text style={[styles.transitDisclaimer, { color: colors.mutedText }]}>
+                      Closest stop to you: {transitSearchResult.closestOriginStop.name} · {formatDistanceLabel(transitSearchResult.closestOriginStop.distanceKm * 1000)}
+                    </Text>
+                  )}
+                  {transitSearchResult?.closestDestinationStop && (
+                    <Text style={[styles.transitDisclaimer, { color: colors.mutedText }]}>
+                      Closest stop to your destination: {transitSearchResult.closestDestinationStop.name} · {formatDistanceLabel(transitSearchResult.closestDestinationStop.distanceKm * 1000)}
+                    </Text>
+                  )}
+                </View>
+              )}
+
+              {userLocation && (
+                <TouchableOpacity
+                  onPress={handleOpenTransitDirections}
+                  style={[styles.googleDirectionsButton, { backgroundColor: colors.primary }]}
+                >
+                  <Text style={styles.googleDirectionsText}>Open transit directions in Google Maps</Text>
+                  <ChevronRight size={17} color="#ffffff" />
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
+
           {/* Nearby Stop Quick Chips */}
           {nearbyStops.length > 0 && (
             <ScrollView
@@ -1130,6 +1324,12 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingVertical: 4,
   },
+  clearSearchButton: {
+    width: 30,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   searchPlaceholder: {
     fontSize: 15,
     fontWeight: '600',
@@ -1290,6 +1490,82 @@ const styles = StyleSheet.create({
     right: undefined,
     width: 440,
     bottom: 24,
+  },
+  destinationCard: {
+    marginHorizontal: 14,
+    padding: 14,
+    borderRadius: 20,
+    borderWidth: 1,
+    gap: 9,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.18,
+    shadowRadius: 9,
+    elevation: 8,
+  },
+  destinationHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  destinationEyebrow: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 1.2,
+  },
+  destinationTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    marginTop: 2,
+  },
+  destinationDetail: {
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 18,
+  },
+  transitLoading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  routeOptions: {
+    gap: 8,
+    paddingVertical: 2,
+  },
+  routeOption: {
+    minHeight: 36,
+    maxWidth: 230,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    borderRadius: 18,
+    borderWidth: 1,
+  },
+  routeOptionText: {
+    fontSize: 11,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  tripSteps: {
+    gap: 3,
+  },
+  transitDisclaimer: {
+    fontSize: 10,
+    lineHeight: 14,
+  },
+  googleDirectionsButton: {
+    minHeight: 38,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  googleDirectionsText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '800',
   },
   chipsScrollContent: {
     paddingHorizontal: 14,
