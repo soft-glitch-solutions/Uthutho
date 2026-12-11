@@ -1,5 +1,6 @@
 // services/addressAutocomplete.ts
 import { Platform } from 'react-native';
+import { getHomeMapApiKey } from '@/utils/mapConfig';
 
 export interface AddressSuggestion {
   id: string;
@@ -28,15 +29,12 @@ function deg2rad(deg: number): number {
   return deg * (Math.PI / 180);
 }
 
-// Get the appropriate API key based on platform
-const getApiKey = (): string => {
+// Get the appropriate Google Places API key based on platform
+export const getGooglePlacesApiKey = (): string => {
   if (Platform.OS === 'web') {
-    // Use web-specific API key
-    return process.env.EXPO_PUBLIC_WEB_GOOGLE_PLACES_API_KEY || '';
-  } else {
-    // Use native (Android/iOS) API key
-    return process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY || '';
+    return process.env.EXPO_PUBLIC_WEB_GOOGLE_PLACES_API_KEY || getHomeMapApiKey() || '';
   }
+  return process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY || getHomeMapApiKey() || '';
 };
 
 // Global references for Google Maps API (web only)
@@ -45,8 +43,7 @@ let loadingPromise: Promise<void> | null = null;
 
 // Load Google Maps API (only for web)
 const loadGoogleMapsAPI = (): Promise<void> => {
-  // For native, don't load
-  if (Platform.OS !== 'web') {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') {
     return Promise.resolve();
   }
 
@@ -56,39 +53,45 @@ const loadGoogleMapsAPI = (): Promise<void> => {
     return Promise.resolve();
   }
 
-  // If already loaded
-  if (googleMapsLoaded && window.google) {
+  if (googleMapsLoaded && (window as any).google?.maps) {
     return Promise.resolve();
   }
 
-  // If already loading, return existing promise
   if (loadingPromise) {
     return loadingPromise;
   }
 
   loadingPromise = new Promise((resolve, reject) => {
-    const apiKey = getApiKey();
+    const apiKey = getGooglePlacesApiKey();
 
     if (!apiKey) {
+      loadingPromise = null;
       reject(new Error('Google Places API key missing for web'));
       return;
     }
 
-    // Check if script already exists
-    const existingScript = document.getElementById('google-maps-api');
+    // Reuse existing script injected by WazeHomeMap or a prior autocomplete call
+    const existingScript =
+      document.getElementById('uthutho-home-gmaps') ||
+      document.getElementById('google-maps-api');
+
     if (existingScript) {
-      // Wait for it to load
+      let attempts = 0;
       const checkInterval = setInterval(() => {
-        if (window.google && window.google.maps && window.google.maps.places) {
+        attempts += 1;
+        if ((window as any).google?.maps?.places) {
           clearInterval(checkInterval);
           googleMapsLoaded = true;
           resolve();
+        } else if (attempts > 100) {
+          clearInterval(checkInterval);
+          loadingPromise = null;
+          reject(new Error('Timed out waiting for Google Maps Places API'));
         }
       }, 100);
       return;
     }
 
-    // Create callback
     const callbackName = 'initGoogleMaps_' + Date.now();
     (window as any)[callbackName] = () => {
       delete (window as any)[callbackName];
@@ -96,7 +99,6 @@ const loadGoogleMapsAPI = (): Promise<void> => {
       resolve();
     };
 
-    // Load script
     const script = document.createElement('script');
     script.id = 'google-maps-api';
     script.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&libraries=places&callback=${callbackName}`;
@@ -104,6 +106,7 @@ const loadGoogleMapsAPI = (): Promise<void> => {
     script.defer = true;
     script.onerror = () => {
       delete (window as any)[callbackName];
+      loadingPromise = null;
       reject(new Error('Failed to load Google Maps API'));
     };
 
@@ -113,19 +116,136 @@ const loadGoogleMapsAPI = (): Promise<void> => {
   return loadingPromise;
 };
 
+async function searchWebPlacesModern(
+  query: string,
+  limit: number,
+  options?: { countryCode?: string; userLat?: number; userLon?: number }
+): Promise<AddressSuggestion[] | null> {
+  const placesLib = (window as any).google?.maps?.places;
+  if (!placesLib?.AutocompleteSuggestion?.fetchAutocompleteSuggestions) {
+    return null;
+  }
+
+  try {
+    const req: any = {
+      input: query,
+      includedRegionCodes: [(options?.countryCode || 'za').toLowerCase()],
+    };
+    if (Number.isFinite(options?.userLat) && Number.isFinite(options?.userLon)) {
+      req.locationBias = {
+        center: { lat: options!.userLat!, lng: options!.userLon! },
+        radius: 50000,
+      };
+    }
+
+    const { suggestions } = await placesLib.AutocompleteSuggestion.fetchAutocompleteSuggestions(req);
+    if (!suggestions?.length) return [];
+
+    const resolved = await Promise.all(
+      suggestions.slice(0, limit).map(async (item: any): Promise<AddressSuggestion | null> => {
+        const pred = item?.placePrediction;
+        if (!pred?.toPlace) return null;
+        try {
+          const place = pred.toPlace();
+          await place.fetchFields({ fields: ['displayName', 'formattedAddress', 'location'] });
+          const lat = typeof place.location?.lat === 'function' ? place.location.lat() : place.location?.lat;
+          const lng = typeof place.location?.lng === 'function' ? place.location.lng() : place.location?.lng;
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+
+          const distance =
+            Number.isFinite(options?.userLat) && Number.isFinite(options?.userLon)
+              ? calculateDistance(options!.userLat!, options!.userLon!, lat, lng)
+              : undefined;
+
+          return {
+            id: pred.placeId || `${lat},${lng}`,
+            label: place.displayName || pred.mainText?.text || pred.text?.text || 'Selected place',
+            address: place.formattedAddress || pred.secondaryText?.text || '',
+            city: '',
+            latitude: lat,
+            longitude: lng,
+            type: 'address',
+            distance,
+          };
+        } catch {
+          return null;
+        }
+      })
+    );
+
+    const valid = resolved.filter((r): r is AddressSuggestion => r !== null);
+    if (Number.isFinite(options?.userLat) && Number.isFinite(options?.userLon)) {
+      valid.sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
+    }
+    return valid.slice(0, limit);
+  } catch {
+    return null;
+  }
+}
+
 // Get autocomplete service (web only)
 const getAutocompleteService = (): Promise<any> => {
   return loadGoogleMapsAPI().then(() => {
-    return new window.google.maps.places.AutocompleteService();
+    const gmaps = (window as any).google?.maps;
+    return gmaps?.places?.AutocompleteService ? new gmaps.places.AutocompleteService() : null;
   });
 };
 
 // Get places service (web only)
 const getPlacesService = (): Promise<any> => {
   return loadGoogleMapsAPI().then(() => {
-    return new window.google.maps.places.PlacesService(document.createElement('div'));
+    const gmaps = (window as any).google?.maps;
+    return gmaps?.places?.PlacesService
+      ? new gmaps.places.PlacesService(document.createElement('div'))
+      : null;
   });
 };
+
+async function searchOsmNominatimFallback(
+  query: string,
+  limit: number,
+  options?: { countryCode?: string; userLat?: number; userLon?: number }
+): Promise<AddressSuggestion[]> {
+  try {
+    const params = new URLSearchParams({
+      q: query,
+      format: 'jsonv2',
+      addressdetails: '1',
+      limit: String(limit),
+      countrycodes: (options?.countryCode || 'za').toLowerCase(),
+    });
+    const res = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return [];
+    const items = await res.json();
+    return (items || [])
+      .map((item: any): AddressSuggestion | null => {
+        const lat = Number(item.lat);
+        const lng = Number(item.lon);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+        const displayName = String(item.display_name || '');
+        const parts = displayName.split(', ');
+        const distance =
+          Number.isFinite(options?.userLat) && Number.isFinite(options?.userLon)
+            ? calculateDistance(options!.userLat!, options!.userLon!, lat, lng)
+            : undefined;
+        return {
+          id: `osm-place-${item.place_id}`,
+          label: item.name || parts[0] || query,
+          address: parts.slice(1).join(', ') || displayName,
+          city: item.address?.city || item.address?.town || item.address?.suburb || '',
+          latitude: lat,
+          longitude: lng,
+          type: 'address',
+          distance,
+        };
+      })
+      .filter((r: AddressSuggestion | null): r is AddressSuggestion => r !== null);
+  } catch {
+    return [];
+  }
+}
 
 export async function searchAddresses(
   query: string,
@@ -142,82 +262,97 @@ export async function searchAddresses(
   const limit = options?.limit || 8;
 
   try {
-    // WEB PLATFORM - Use Google Maps JavaScript API
+    // WEB PLATFORM - Use Google Maps JavaScript API Places
     if (Platform.OS === 'web') {
+      await loadGoogleMapsAPI();
+
+      const modernResults = await searchWebPlacesModern(trimmed, limit, options);
+      if (modernResults && modernResults.length > 0) {
+        return modernResults;
+      }
+
       const autocompleteService = await getAutocompleteService();
       const placesService = await getPlacesService();
 
-      return new Promise((resolve) => {
-        const request: any = {
-          input: trimmed,
-          componentRestrictions: { country: options?.countryCode || 'za' },
-          types: ['geocode', 'establishment'],
-        };
-        if (Number.isFinite(options?.userLat) && Number.isFinite(options?.userLon)) {
-          request.locationBias = {
-            center: { lat: options!.userLat, lng: options!.userLon },
-            radius: 50000,
+      if (autocompleteService && placesService) {
+        const legacyResults = await new Promise<AddressSuggestion[] | null>((resolve) => {
+          const request: any = {
+            input: trimmed,
+            componentRestrictions: { country: options?.countryCode || 'za' },
+            types: ['geocode', 'establishment'],
           };
-        }
-
-        autocompleteService.getPlacePredictions(request, (predictions: any[], status: string) => {
-          if (status !== 'OK' || !predictions || predictions.length === 0) {
-            resolve([]);
-            return;
+          if (Number.isFinite(options?.userLat) && Number.isFinite(options?.userLon)) {
+            request.locationBias = {
+              center: { lat: options!.userLat, lng: options!.userLon },
+              radius: 50000,
+            };
           }
 
-          const batchPromises = predictions.slice(0, limit).map((prediction) => {
-            return new Promise<AddressSuggestion | null>((resolveDetail) => {
-              placesService.getDetails(
-                { placeId: prediction.place_id, fields: ['geometry', 'formatted_address', 'name'] },
-                (place: any, detailStatus: string) => {
-                  if (detailStatus === 'OK' && place?.geometry?.location) {
-                    const lat = place.geometry.location.lat();
-                    const lng = place.geometry.location.lng();
-
-                    let distance;
-                    if (options?.userLat && options?.userLon) {
-                      distance = calculateDistance(options.userLat, options.userLon, lat, lng);
-                    }
-
-                    resolveDetail({
-                      id: prediction.place_id,
-                      label: prediction.structured_formatting.main_text,
-                      address: prediction.structured_formatting.secondary_text || '',
-                      city: '',
-                      latitude: lat,
-                      longitude: lng,
-                      type: 'address',
-                      distance,
-                    });
-                  } else {
-                    resolveDetail(null);
-                  }
-                }
-              );
-            });
-          });
-
-          Promise.all(batchPromises).then((results) => {
-            let validResults = results.filter(r => r !== null) as AddressSuggestion[];
-
-            // Sort by distance if user location provided
-            if (options?.userLat && options?.userLon) {
-              validResults.sort((a, b) => (a.distance || Infinity) - (b.distance || Infinity));
+          autocompleteService.getPlacePredictions(request, (predictions: any[], status: string) => {
+            if (status !== 'OK' || !predictions || predictions.length === 0) {
+              resolve(status === 'ZERO_RESULTS' ? [] : null);
+              return;
             }
 
-            resolve(validResults.slice(0, limit));
+            const batchPromises = predictions.slice(0, limit).map((prediction) => {
+              return new Promise<AddressSuggestion | null>((resolveDetail) => {
+                placesService.getDetails(
+                  { placeId: prediction.place_id, fields: ['geometry', 'formatted_address', 'name'] },
+                  (place: any, detailStatus: string) => {
+                    if (detailStatus === 'OK' && place?.geometry?.location) {
+                      const lat = place.geometry.location.lat();
+                      const lng = place.geometry.location.lng();
+
+                      let distance;
+                      if (Number.isFinite(options?.userLat) && Number.isFinite(options?.userLon)) {
+                        distance = calculateDistance(options!.userLat!, options!.userLon!, lat, lng);
+                      }
+
+                      resolveDetail({
+                        id: prediction.place_id,
+                        label: prediction.structured_formatting?.main_text || place.name || trimmed,
+                        address: prediction.structured_formatting?.secondary_text || place.formatted_address || '',
+                        city: '',
+                        latitude: lat,
+                        longitude: lng,
+                        type: 'address',
+                        distance,
+                      });
+                    } else {
+                      resolveDetail(null);
+                    }
+                  }
+                );
+              });
+            });
+
+            Promise.all(batchPromises).then((results) => {
+              const validResults = results.filter((r): r is AddressSuggestion => r !== null);
+
+              if (Number.isFinite(options?.userLat) && Number.isFinite(options?.userLon)) {
+                validResults.sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
+              }
+
+              resolve(validResults.slice(0, limit));
+            });
           });
         });
-      });
+
+        if (legacyResults !== null) {
+          return legacyResults;
+        }
+      }
+
+      // Fallback only if Google Places API fails or is restricted
+      return await searchOsmNominatimFallback(trimmed, limit, options);
     }
 
-    // NATIVE PLATFORM (Android/iOS) - Use REST API directly
+    // NATIVE PLATFORM (Android/iOS) - Use Google Places REST API directly
     else {
-      const apiKey = getApiKey();
+      const apiKey = getGooglePlacesApiKey();
       if (!apiKey) {
-        console.warn('Google Places API key is missing for native');
-        return [];
+        console.warn('Google Places API key is missing for native; using OSM address fallback');
+        return await searchOsmNominatimFallback(trimmed, limit, options);
       }
 
       const params = new URLSearchParams({
@@ -225,8 +360,8 @@ export async function searchAddresses(
         key: apiKey,
         components: `country:${options?.countryCode || 'za'}`,
       });
-      if (options?.userLat && options?.userLon) {
-        params.append('location', `${options.userLat},${options.userLon}`);
+      if (Number.isFinite(options?.userLat) && Number.isFinite(options?.userLon)) {
+        params.append('location', `${options!.userLat},${options!.userLon}`);
         params.append('radius', '50000');
       }
 
@@ -234,8 +369,8 @@ export async function searchAddresses(
       const data = await response.json();
 
       if (data.status !== 'OK' && data.status !== 'ZERO_RESULTS') {
-        console.error('Google Places API error:', data.status);
-        return [];
+        console.warn('Google Places API status:', data.status);
+        return await searchOsmNominatimFallback(trimmed, limit, options);
       }
 
       const predictions = (data.predictions || []).slice(0, limit);
@@ -273,15 +408,15 @@ export async function searchAddresses(
 
       const validResults = results.filter((result): result is AddressSuggestion => result !== null);
 
-      if (options?.userLat && options?.userLon) {
-        validResults.sort((a, b) => (a.distance || Infinity) - (b.distance || Infinity));
+      if (Number.isFinite(options?.userLat) && Number.isFinite(options?.userLon)) {
+        validResults.sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
       }
 
       return validResults;
     }
   } catch (error) {
-    console.error('Address search error:', error);
-    return [];
+    console.warn('Google address search fallback triggered:', error);
+    return await searchOsmNominatimFallback(trimmed, limit, options);
   }
 }
 
@@ -290,13 +425,14 @@ export async function reverseGeocode(
   lon: number
 ): Promise<AddressSuggestion | null> {
   try {
-    // WEB PLATFORM
     if (Platform.OS === 'web') {
       await loadGoogleMapsAPI();
+      const gmaps = (window as any).google?.maps;
+      if (!gmaps?.Geocoder) return null;
 
       return new Promise((resolve) => {
-        const geocoder = new window.google.maps.Geocoder();
-        const latLng = new window.google.maps.LatLng(lat, lon);
+        const geocoder = new gmaps.Geocoder();
+        const latLng = new gmaps.LatLng(lat, lon);
 
         geocoder.geocode({ location: latLng }, (results: any[], status: string) => {
           if (status === 'OK' && results && results[0]) {
@@ -319,11 +455,8 @@ export async function reverseGeocode(
           }
         });
       });
-    }
-
-    // NATIVE PLATFORM
-    else {
-      const apiKey = getApiKey();
+    } else {
+      const apiKey = getGooglePlacesApiKey();
       if (!apiKey) {
         console.warn('Google Places API key is missing for native');
         return null;

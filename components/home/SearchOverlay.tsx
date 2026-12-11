@@ -36,12 +36,11 @@ import {
 import { supabase } from '@/lib/supabase';
 import * as Location from 'expo-location';
 import { useTheme } from '@/context/ThemeContext';
-import { searchAddresses, reverseGeocode, type AddressSuggestion } from '@/services/addressAutocomplete';
+import { getGooglePlacesApiKey, searchAddresses, reverseGeocode, type AddressSuggestion } from '@/services/addressAutocomplete';
+import { calculateDistance as calcDistKm } from '@/utils/distance';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
-
-console.log('📱 Screen dimensions:', { width: SCREEN_WIDTH, height: SCREEN_HEIGHT });
 
 // Conditionally import GooglePlacesTextInput only for native
 let GooglePlacesTextInput: any = null;
@@ -61,19 +60,14 @@ const SOUTH_AFRICA_BIAS = {
   },
 };
 
-// Use different API keys based on platform
-const GOOGLE_PLACES_API_KEY = Platform.OS === 'web'
-  ? process.env.EXPO_PUBLIC_WEB_GOOGLE_PLACES_API_KEY
-  : process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY;
-
-console.log('🔑 Platform:', Platform.OS);
-console.log('🔑 API Key configured:', GOOGLE_PLACES_API_KEY ? 'Yes' : 'No');
+// Use shared platform Google Places API key helper
+const GOOGLE_PLACES_API_KEY = getGooglePlacesApiKey();
 
 interface SearchOverlayProps {
   visible: boolean;
   onClose: () => void;
   initialY?: number;
-  onAddressSelected?: (address: { latitude: number; longitude: number; name: string; fullAddress: string }) => void;
+  onAddressSelected?: (address: { latitude: number; longitude: number; name: string; fullAddress: string; stopId?: string }) => void;
 }
 
 export interface SearchResult {
@@ -169,7 +163,7 @@ const SaveAddressModal = ({
   );
 };
 
-// Web Address Search Component
+// Web / Fallback Google Places + Stop Search Component
 const WebAddressSearch = ({
   onAddressSelect,
   placeholder,
@@ -179,14 +173,13 @@ const WebAddressSearch = ({
   onFocusChange,
 }: any) => {
   const [query, setQuery] = useState('');
-  const [suggestions, setSuggestions] = useState<AddressSuggestion[]>([]);
+  const [suggestions, setSuggestions] = useState<Array<AddressSuggestion & { stopId?: string }>>([]);
   const [loading, setLoading] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
-  const debounceTimer = useRef<NodeJS.Timeout>();
+  const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputRef = useRef<RNTextInput>(null);
 
   const searchAddressesAPI = async (searchText: string) => {
-    console.log('🔍 Searching for:', searchText);
     if (!searchText.trim() || searchText.length < 2) {
       setSuggestions([]);
       return;
@@ -194,15 +187,51 @@ const WebAddressSearch = ({
 
     setLoading(true);
     try {
-      const results = await searchAddresses(searchText, {
-        limit: 8,
-        userLat: userLat,
-        userLon: userLon,
-      });
-      console.log('📊 Search results count:', results.length);
-      setSuggestions(results);
+      const [placeResults, stopsRes] = await Promise.allSettled([
+        searchAddresses(searchText, {
+          limit: 6,
+          userLat,
+          userLon,
+        }),
+        supabase
+          .from('stops')
+          .select('id, name, latitude, longitude')
+          .ilike('name', `%${searchText.trim()}%`)
+          .limit(4),
+      ]);
+
+      const combined: Array<AddressSuggestion & { stopId?: string }> = [];
+
+      if (stopsRes.status === 'fulfilled' && stopsRes.value.data) {
+        for (const stop of stopsRes.value.data as any[]) {
+          const lat = Number(stop.latitude);
+          const lng = Number(stop.longitude);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+          const dist =
+            Number.isFinite(userLat) && Number.isFinite(userLon)
+              ? calcDistKm(userLat, userLon, lat, lng)
+              : undefined;
+          combined.push({
+            id: `stop-${stop.id}`,
+            stopId: stop.id,
+            label: stop.name,
+            address: 'Uthutho Stop · Tap to view stop & nearby routes',
+            city: '',
+            latitude: lat,
+            longitude: lng,
+            type: 'transport',
+            distance: dist,
+          });
+        }
+      }
+
+      if (placeResults.status === 'fulfilled' && placeResults.value) {
+        combined.push(...placeResults.value);
+      }
+
+      setSuggestions(combined);
     } catch (error) {
-      console.error('❌ Error searching addresses:', error);
+      console.error('❌ Error searching places:', error);
       setSuggestions([]);
     } finally {
       setLoading(false);
@@ -210,7 +239,6 @@ const WebAddressSearch = ({
   };
 
   const handleTextChange = (text: string) => {
-    console.log('✏️ Text changed:', text);
     setQuery(text);
     if (onTextChange) onTextChange(text);
 
@@ -220,8 +248,7 @@ const WebAddressSearch = ({
     }, 300);
   };
 
-  const handleSelectAddress = (suggestion: AddressSuggestion) => {
-    console.log('📍 Selected address:', suggestion.label);
+  const handleSelectAddress = (suggestion: AddressSuggestion & { stopId?: string }) => {
     setQuery(suggestion.label);
     setSuggestions([]);
     setIsFocused(false);
@@ -229,11 +256,12 @@ const WebAddressSearch = ({
 
     onAddressSelect({
       id: suggestion.id,
+      stopId: suggestion.stopId,
       name: suggestion.label,
       latitude: suggestion.latitude,
       longitude: suggestion.longitude,
       address: suggestion.address,
-      fullAddress: `${suggestion.label}, ${suggestion.address}`,
+      fullAddress: suggestion.address ? `${suggestion.label}, ${suggestion.address}` : suggestion.label,
       distance: suggestion.distance,
     });
   };
@@ -294,11 +322,18 @@ const WebAddressSearch = ({
                 onPress={() => handleSelectAddress(suggestion)}
               >
                 <View style={styles.webSuggestionContent}>
+                  <View style={[styles.webSuggestionBadge, { backgroundColor: suggestion.type === 'transport' ? '#10b98122' : '#1ea2b122' }]}>
+                    {suggestion.type === 'transport' ? (
+                      <Bus size={14} color="#10b981" />
+                    ) : (
+                      <MapPin size={14} color="#1ea2b1" />
+                    )}
+                  </View>
                   <View style={styles.webSuggestionTextContainer}>
                     <Text style={styles.webSuggestionMain}>{suggestion.label}</Text>
-                    <Text style={styles.webSuggestionSecondary}>{suggestion.address}</Text>
+                    <Text style={styles.webSuggestionSecondary} numberOfLines={1}>{suggestion.address}</Text>
                   </View>
-                  {suggestion.distance && (
+                  {typeof suggestion.distance === 'number' && (
                     <Text style={styles.webSuggestionDistance}>
                       {suggestion.distance < 1
                         ? `${Math.round(suggestion.distance * 1000)}m`
@@ -549,11 +584,15 @@ const SearchOverlay = ({ visible, onClose, initialY = 160, onAddressSelected }: 
 
   const deg2rad = (deg: number) => deg * (Math.PI / 180);
 
-  const navigateToSearchResults = (latitude: number, longitude: number, name: string, fullAddress: string) => {
-    console.log('🚀 Navigating to search results:', { latitude, longitude, name, fullAddress });
-
+  const navigateToSearchResults = (
+    latitude: number,
+    longitude: number,
+    name: string,
+    fullAddress: string,
+    stopId?: string
+  ) => {
     if (onAddressSelected) {
-      onAddressSelected({ latitude, longitude, name, fullAddress });
+      onAddressSelected({ latitude, longitude, name, fullAddress, stopId });
       handleClose();
       return;
     }
@@ -562,15 +601,16 @@ const SearchOverlay = ({ visible, onClose, initialY = 160, onAddressSelected }: 
 
     setTimeout(() => {
       router.push({
-        pathname: '/search-results',
+        pathname: '/(app)/(tabs)/home',
         params: {
-          latitude: latitude.toString(),
-          longitude: longitude.toString(),
-          address: name,
-          fullAddress: fullAddress,
+          searchLat: latitude.toString(),
+          searchLng: longitude.toString(),
+          searchName: name,
+          searchAddress: fullAddress,
+          ...(stopId ? { searchStopId: stopId } : {}),
         },
       });
-    }, 300);
+    }, 250);
   };
 
   // Save address to user profile
@@ -656,24 +696,25 @@ const SearchOverlay = ({ visible, onClose, initialY = 160, onAddressSelected }: 
     }
   };
 
-  // Handle address selection from search - DIRECT NAVIGATION
+  // Handle address selection from search - focus same Home map or navigate
   const handleAddressSelect = (address: {
     id: string;
+    stopId?: string;
     name: string;
     latitude: number;
     longitude: number;
     fullAddress: string;
     distance?: number;
   }) => {
-    console.log('📍 Address selected:', address.name);
     const searchResult: SearchResult = {
       id: `addr-${address.id}`,
       name: address.name,
-      type: 'address',
+      type: address.stopId ? 'stop' : 'address',
       data: {
         latitude: address.latitude,
         longitude: address.longitude,
-        address: address.fullAddress
+        address: address.fullAddress,
+        stopId: address.stopId,
       },
       coords: {
         latitude: address.latitude,
@@ -684,7 +725,7 @@ const SearchOverlay = ({ visible, onClose, initialY = 160, onAddressSelected }: 
     };
 
     saveRecentSearch(searchResult);
-    navigateToSearchResults(address.latitude, address.longitude, address.name, address.fullAddress);
+    navigateToSearchResults(address.latitude, address.longitude, address.name, address.fullAddress, address.stopId);
   };
 
   // Save address from recent search
@@ -967,7 +1008,7 @@ const SearchOverlay = ({ visible, onClose, initialY = 160, onAddressSelected }: 
       );
     }
 
-    if (GooglePlacesTextInput) {
+    if (GooglePlacesTextInput && GOOGLE_PLACES_API_KEY) {
       return (
         <GooglePlacesTextInput
           ref={placesRef}
@@ -1039,14 +1080,13 @@ const SearchOverlay = ({ visible, onClose, initialY = 160, onAddressSelected }: 
     }
 
     return (
-      <RNTextInput
-        style={styles.webInput}
-        placeholder="Search in South Africa..."
-        placeholderTextColor="#888888"
-        value={searchQuery}
-        onChangeText={setSearchQuery}
-        onFocus={() => setIsSearchFocused(true)}
-        onBlur={() => setIsSearchFocused(false)}
+      <WebAddressSearch
+        onAddressSelect={handleAddressSelect}
+        placeholder={isGettingLocation ? "Detecting your location..." : "Search Google Places or stops..."}
+        onTextChange={setSearchQuery}
+        userLat={userLocation?.latitude}
+        userLon={userLocation?.longitude}
+        onFocusChange={setIsSearchFocused}
       />
     );
   };
@@ -1066,7 +1106,13 @@ const SearchOverlay = ({ visible, onClose, initialY = 160, onAddressSelected }: 
                     <ArrowLeft size={24} color="#FFFFFF" />
                   </TouchableOpacity>
                   <Text style={styles.largeTitle}>Where to?</Text>
-                  <TouchableOpacity style={styles.settingsButton}>
+                  <TouchableOpacity
+                    style={styles.settingsButton}
+                    onPress={() => {
+                      handleClose();
+                      setTimeout(() => router.push('/settings'), 200);
+                    }}
+                  >
                     <Settings size={22} color="#FFFFFF" />
                   </TouchableOpacity>
                 </View>
@@ -1336,6 +1382,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 10,
+  },
+  webSuggestionBadge: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   webSuggestionTextContainer: {
     flex: 1,

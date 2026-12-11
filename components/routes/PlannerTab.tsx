@@ -955,6 +955,25 @@ export default function PlannerTab() {
                 <Text style={styles.noRouteText}>No direct public transport route found. You can walk to the nearest stop or tap on the stop above for more details.</Text>
               </View>
             )}
+            {toSelected && (
+              <TouchableOpacity
+                style={[styles.newPlanBtn, { borderColor: colors.primary || '#1ea2b1', marginBottom: 0, backgroundColor: `${colors.primary || '#1ea2b1'}15` }]}
+                onPress={() => {
+                  router.push({
+                    pathname: '/(app)/(tabs)/home',
+                    params: {
+                      searchLat: String(toSelected.latitude),
+                      searchLng: String(toSelected.longitude),
+                      searchName: toSelected.label,
+                      searchAddress: toSelected.address || toSelected.label,
+                    },
+                  });
+                }}
+              >
+                <MapIcon size={16} color={colors.primary || '#1ea2b1'} />
+                <Text style={[styles.newPlanText, { color: colors.primary || '#1ea2b1' }]}>View Nearby Stops on Home Map</Text>
+              </TouchableOpacity>
+            )}
             <TouchableOpacity style={[styles.newPlanBtn, { borderColor: colors.primary || '#1ea2b1' }]} onPress={() => { setShowMap(false); setTripPlan(null); setError(null); setSelectedTaxiRoute(null); Animated.timing(slideAnim, { toValue: SCREEN_HEIGHT, duration: 300, useNativeDriver: true }).start(); }}>
               <Route size={16} color={colors.primary || '#1ea2b1'} />
               <Text style={[styles.newPlanText, { color: colors.primary || '#1ea2b1' }]}>Plan Another Journey</Text>

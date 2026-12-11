@@ -19,6 +19,7 @@ import * as Location from 'expo-location';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
+  Activity,
   ChevronRight,
   CloudSun,
   Bus,
@@ -30,8 +31,11 @@ import {
   Radar,
   RefreshCw,
   Search,
+  Toilet,
   Train,
+  TriangleAlert,
   User,
+  Wifi,
   X,
 } from 'lucide-react-native';
 
@@ -49,6 +53,13 @@ import { useLocationUpdates } from '@/components/journey/hooks/useLocationUpdate
 import { useTheme } from '@/context/ThemeContext';
 import { useTutorial } from '@/context/TutorialContext';
 import { supabase } from '@/lib/supabase';
+import {
+  fetchCommunityRoadIncidents,
+  fetchOsmViewportData,
+  type GeoBounds,
+  type OsmAmenityPin,
+  type RoadIncidentPin,
+} from '@/services/osmMapDataService';
 import { findTransitRouteOptions, TransitRouteSearchResult } from '@/services/routePlanningService';
 import { calculateDistance } from '@/utils/distance';
 import { STOP_PERIMETER_KM, STOP_PERIMETER_METERS } from '@/utils/mapConfig';
@@ -184,8 +195,20 @@ export default function HomeScreen() {
   refreshJourneyRef.current = refreshActiveJourney;
 
   const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
+  const [selectedAmenityId, setSelectedAmenityId] = useState<string | null>(null);
+  const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(null);
   const [isCardDismissed, setIsCardDismissed] = useState(true);
   const [showAllPerimeters, setShowAllPerimeters] = useState(true);
+  const [showTraffic, setShowTraffic] = useState(true);
+  const [showRestrooms, setShowRestrooms] = useState(true);
+  const [showWifi, setShowWifi] = useState(true);
+  const [showIncidents, setShowIncidents] = useState(true);
+  const [osmAmenities, setOsmAmenities] = useState<OsmAmenityPin[]>([]);
+  const [osmIncidents, setOsmIncidents] = useState<RoadIncidentPin[]>([]);
+  const [communityIncidents, setCommunityIncidents] = useState<RoadIncidentPin[]>([]);
+  const [isLayersLoading, setIsLayersLoading] = useState(false);
+  const osmFetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastHandledSearchParamRef = useRef<string | null>(null);
   const [recenterNonce, setRecenterNonce] = useState(0);
   const [focusStopNonce, setFocusStopNonce] = useState(0);
 
@@ -319,6 +342,25 @@ export default function HomeScreen() {
   const fetchStopsAndWaiting = useCallback(() => {
     return fetchStopsInBounds(viewportRef.current ?? undefined);
   }, [fetchStopsInBounds]);
+
+  const fetchMapLayersInBounds = useCallback(async (bounds: GeoBounds) => {
+    setIsLayersLoading(true);
+    try {
+      const [osmRes, communityRes] = await Promise.allSettled([
+        fetchOsmViewportData(bounds),
+        fetchCommunityRoadIncidents(bounds),
+      ]);
+      if (osmRes.status === 'fulfilled') {
+        setOsmAmenities(osmRes.value.amenities);
+        setOsmIncidents(osmRes.value.incidents);
+      }
+      if (communityRes.status === 'fulfilled') {
+        setCommunityIncidents(communityRes.value);
+      }
+    } finally {
+      setIsLayersLoading(false);
+    }
+  }, []);
 
   // Request & watch live GPS location (uses browser Geolocation on web to avoid expo-location removeSubscription bug)
   const startLocationTracking = useCallback(async (): Promise<(() => void) | null> => {
@@ -768,6 +810,53 @@ export default function HomeScreen() {
     };
   }, [activeJourney?.id, safetyCheckStopId, journeyData.participantStatus, stopSafetyRefreshNonce]);
 
+  const allIncidents = useMemo(() => {
+    const merged = new Map<string, RoadIncidentPin>();
+    for (const item of communityIncidents) merged.set(item.id, item);
+    for (const item of osmIncidents) merged.set(item.id, item);
+    return Array.from(merged.values());
+  }, [communityIncidents, osmIncidents]);
+
+  const restroomCount = useMemo(
+    () => osmAmenities.filter((a) => a.kind === 'restroom').length,
+    [osmAmenities]
+  );
+  const wifiCount = useMemo(
+    () => osmAmenities.filter((a) => a.kind === 'wifi').length,
+    [osmAmenities]
+  );
+  const incidentCount = allIncidents.length;
+
+  const displayedAmenities = useMemo(
+    () =>
+      activeJourney
+        ? []
+        : osmAmenities.filter(
+            (a) => (a.kind === 'restroom' && showRestrooms) || (a.kind === 'wifi' && showWifi)
+          ),
+    [activeJourney, osmAmenities, showRestrooms, showWifi]
+  );
+
+  const displayedIncidents = useMemo(
+    () => (showIncidents ? allIncidents : []),
+    [allIncidents, showIncidents]
+  );
+
+  const selectedAmenity = useMemo(
+    () => osmAmenities.find((a) => a.id === selectedAmenityId) || null,
+    [osmAmenities, selectedAmenityId]
+  );
+
+  const selectedIncident = useMemo(
+    () => allIncidents.find((i) => i.id === selectedIncidentId) || null,
+    [allIncidents, selectedIncidentId]
+  );
+
+  const stopsNearDestination = useMemo(() => {
+    if (!searchedLocation) return [];
+    return allEnrichedStops.filter((s) => s.distanceKm <= 3).slice(0, 6);
+  }, [allEnrichedStops, searchedLocation]);
+
   const selectedStop = useMemo(
     () =>
       journeyStopsForMap.find((s) => s.id === selectedStopId) ||
@@ -792,8 +881,15 @@ export default function HomeScreen() {
       viewportFetchTimerRef.current = setTimeout(() => {
         fetchStopsInBounds(nextViewport);
       }, 280);
+
+      if (osmFetchTimerRef.current) {
+        clearTimeout(osmFetchTimerRef.current);
+      }
+      osmFetchTimerRef.current = setTimeout(() => {
+        fetchMapLayersInBounds(nextViewport);
+      }, 650);
     },
-    [fetchStopsInBounds, activeJourney?.id]
+    [fetchStopsInBounds, fetchMapLayersInBounds, activeJourney?.id]
   );
 
   useEffect(() => {
@@ -801,13 +897,30 @@ export default function HomeScreen() {
       if (viewportFetchTimerRef.current) {
         clearTimeout(viewportFetchTimerRef.current);
       }
+      if (osmFetchTimerRef.current) {
+        clearTimeout(osmFetchTimerRef.current);
+      }
     };
   }, []);
 
   const handleSelectStop = useCallback((stopId: string) => {
+    setSelectedAmenityId(null);
+    setSelectedIncidentId(null);
     setSelectedStopId(stopId);
     setIsCardDismissed(false);
     setFocusStopNonce((n) => n + 1);
+  }, []);
+
+  const handleSelectAmenity = useCallback((amenityId: string) => {
+    setIsCardDismissed(true);
+    setSelectedIncidentId(null);
+    setSelectedAmenityId(amenityId);
+  }, []);
+
+  const handleSelectIncident = useCallback((incidentId: string) => {
+    setIsCardDismissed(true);
+    setSelectedAmenityId(null);
+    setSelectedIncidentId(incidentId);
   }, []);
 
   const handleSelectHub = useCallback((hubId: string) => {
@@ -815,20 +928,79 @@ export default function HomeScreen() {
     if (hub) setSelectedHub(hub);
   }, [rawHubs]);
 
-  const handleAddressSelected = useCallback((address: { latitude: number; longitude: number; name: string; fullAddress: string }) => {
-    setSearchedLocation(address);
+  const handleAddressSelected = useCallback((address: { latitude: number; longitude: number; name: string; fullAddress: string; stopId?: string }) => {
+    setSelectedAmenityId(null);
+    setSelectedIncidentId(null);
+
+    const bounds: GeoBounds = {
+      north: address.latitude + 0.055,
+      south: address.latitude - 0.055,
+      east: address.longitude + 0.055,
+      west: address.longitude - 0.055,
+    };
+
+    if (address.stopId) {
+      setSearchedLocation(null);
+      setTransitSearchResult(null);
+      setSelectedTransitRouteId(null);
+      setTransitRoutesError(null);
+      fetchStopsInBounds(bounds);
+      fetchMapLayersInBounds(bounds);
+      setSelectedStopId(address.stopId);
+      setIsCardDismissed(false);
+      setFocusStopNonce((n) => n + 1);
+      return;
+    }
+
+    setSearchedLocation({
+      latitude: address.latitude,
+      longitude: address.longitude,
+      name: address.name,
+      fullAddress: address.fullAddress,
+    });
     setTransitSearchResult(null);
     setSelectedTransitRouteId(null);
     setTransitRoutesError(null);
     setSelectedStopId(null);
     setIsCardDismissed(true);
-    fetchStopsInBounds({
-      north: address.latitude + 0.06,
-      south: address.latitude - 0.06,
-      east: address.longitude + 0.06,
-      west: address.longitude - 0.06,
+    fetchStopsInBounds(bounds);
+    fetchMapLayersInBounds(bounds);
+  }, [fetchStopsInBounds, fetchMapLayersInBounds]);
+
+  // Support navigating directly to Home focused on a searched Google Place or stop
+  useEffect(() => {
+    const lat = Number(params.searchLat);
+    const lng = Number(params.searchLng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+
+    const searchStopId = typeof params.searchStopId === 'string' ? params.searchStopId : undefined;
+    const searchName = typeof params.searchName === 'string' && params.searchName ? params.searchName : 'Selected location';
+    const searchAddress = typeof params.searchAddress === 'string' && params.searchAddress ? params.searchAddress : searchName;
+    const key = `${lat}:${lng}:${searchStopId || searchName}`;
+    if (lastHandledSearchParamRef.current === key) return;
+    lastHandledSearchParamRef.current = key;
+
+    handleAddressSelected({
+      latitude: lat,
+      longitude: lng,
+      name: searchName,
+      fullAddress: searchAddress,
+      stopId: searchStopId,
     });
-  }, [fetchStopsInBounds]);
+  }, [params.searchLat, params.searchLng, params.searchName, params.searchAddress, params.searchStopId, handleAddressSelected]);
+
+  // Initial OSM amenities + community incidents load once GPS location is acquired
+  const hasFetchedInitialLayersRef = useRef(false);
+  useEffect(() => {
+    if (!userLocation || hasFetchedInitialLayersRef.current) return;
+    hasFetchedInitialLayersRef.current = true;
+    fetchMapLayersInBounds({
+      north: userLocation.lat + 0.035,
+      south: userLocation.lat - 0.035,
+      east: userLocation.lng + 0.035,
+      west: userLocation.lng - 0.035,
+    });
+  }, [userLocation, fetchMapLayersInBounds]);
 
   const searchedLatitude = searchedLocation?.latitude;
   const searchedLongitude = searchedLocation?.longitude;
@@ -948,17 +1120,21 @@ export default function HomeScreen() {
     return () => { active = false; };
   }, [selectedHub]);
 
-  const handleOpenDirections = (stop: HomeMapStop) => {
+  const openWalkingDirections = useCallback((latitude: number, longitude: number) => {
     const url = Platform.select({
-      ios: `maps://app?daddr=${stop.latitude},${stop.longitude}&dirflg=w`,
-      android: `google.navigation:q=${stop.latitude},${stop.longitude}&mode=w`,
-      default: `https://www.google.com/maps/dir/?api=1&destination=${stop.latitude},${stop.longitude}&travelmode=walking`,
+      ios: `maps://app?daddr=${latitude},${longitude}&dirflg=w`,
+      android: `google.navigation:q=${latitude},${longitude}&mode=w`,
+      default: `https://www.google.com/maps/dir/?api=1&destination=${latitude},${longitude}&travelmode=walking`,
     });
     if (url) {
       Linking.openURL(url).catch(() => {
         Alert.alert('Navigation Unavailable', 'Could not open external map directions.');
       });
     }
+  }, []);
+
+  const handleOpenDirections = (stop: HomeMapStop) => {
+    openWalkingDirections(stop.latitude, stop.longitude);
   };
 
   const handleSearchOverlayClose = useCallback(() => {
@@ -1040,6 +1216,16 @@ export default function HomeScreen() {
 
   const handleRefreshAll = () => {
     fetchStopsAndWaiting();
+    if (viewportRef.current) {
+      fetchMapLayersInBounds(viewportRef.current);
+    } else if (userLocation) {
+      fetchMapLayersInBounds({
+        north: userLocation.lat + 0.035,
+        south: userLocation.lat - 0.035,
+        east: userLocation.lng + 0.035,
+        west: userLocation.lng - 0.035,
+      });
+    }
     refreshActiveJourney?.();
     if (!userLocation) {
       startLocationTracking();
@@ -1069,6 +1255,8 @@ export default function HomeScreen() {
             userAvatarUrl={userProfile?.avatar_url}
             stops={displayedStops}
             hubs={displayedHubs}
+            amenities={displayedAmenities}
+            incidents={displayedIncidents}
             journeyPath={activeJourney ? journeyPath : selectedTransitRoute?.path || []}
             journeyTransportType={activeJourney?.routes?.transport_type || selectedTransitRoute?.transportType || null}
             followUser={!!activeJourney}
@@ -1085,12 +1273,17 @@ export default function HomeScreen() {
                 journeyStopsForMap[0]?.id ||
                 null
               : selectedStopId}
+            selectedAmenityId={selectedAmenityId}
+            selectedIncidentId={selectedIncidentId}
             onSelectStop={handleSelectStop}
             onSelectHub={handleSelectHub}
+            onSelectAmenity={handleSelectAmenity}
+            onSelectIncident={handleSelectIncident}
             onViewportChange={handleViewportChange}
             recenterNonce={recenterNonce}
             focusStopNonce={focusStopNonce}
             showAllPerimeters={activeJourney ? false : showAllPerimeters}
+            showTraffic={showTraffic}
           />
         </View>
 
@@ -1230,13 +1423,84 @@ export default function HomeScreen() {
               </Text>
             </View>
           )}
+
+          {/* Compact Map Layer Toggles: Live Traffic, OSM Restrooms & WiFi, Road Closures & Accidents */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.layerBarContent}
+          >
+            <TouchableOpacity
+              onPress={() => setShowTraffic((prev) => !prev)}
+              style={[
+                styles.layerChip,
+                {
+                  backgroundColor: showTraffic ? '#10b981' : surfaceBg,
+                  borderColor: showTraffic ? '#10b981' : colors.border,
+                },
+              ]}
+            >
+              <Activity size={13} color={showTraffic ? '#ffffff' : '#10b981'} />
+              <Text style={[styles.layerChipText, { color: showTraffic ? '#ffffff' : colors.text }]}>
+                Traffic
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => setShowRestrooms((prev) => !prev)}
+              style={[
+                styles.layerChip,
+                {
+                  backgroundColor: showRestrooms ? '#6366f1' : surfaceBg,
+                  borderColor: showRestrooms ? '#6366f1' : colors.border,
+                },
+              ]}
+            >
+              <Toilet size={13} color={showRestrooms ? '#ffffff' : '#6366f1'} />
+              <Text style={[styles.layerChipText, { color: showRestrooms ? '#ffffff' : colors.text }]}>
+                Restrooms{restroomCount > 0 ? ` (${restroomCount})` : ''}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => setShowWifi((prev) => !prev)}
+              style={[
+                styles.layerChip,
+                {
+                  backgroundColor: showWifi ? '#06b6d4' : surfaceBg,
+                  borderColor: showWifi ? '#06b6d4' : colors.border,
+                },
+              ]}
+            >
+              <Wifi size={13} color={showWifi ? '#ffffff' : '#06b6d4'} />
+              <Text style={[styles.layerChipText, { color: showWifi ? '#ffffff' : colors.text }]}>
+                WiFi{wifiCount > 0 ? ` (${wifiCount})` : ''}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => setShowIncidents((prev) => !prev)}
+              style={[
+                styles.layerChip,
+                {
+                  backgroundColor: showIncidents ? '#ef4444' : surfaceBg,
+                  borderColor: showIncidents ? '#ef4444' : colors.border,
+                },
+              ]}
+            >
+              <TriangleAlert size={13} color={showIncidents ? '#ffffff' : '#ef4444'} />
+              <Text style={[styles.layerChipText, { color: showIncidents ? '#ffffff' : colors.text }]}>
+                Alerts{incidentCount > 0 ? ` (${incidentCount})` : ''}
+              </Text>
+            </TouchableOpacity>
+          </ScrollView>
         </View>
 
         {/* Right Floating Waze Map Controls */}
         <View
           style={[
             styles.rightControls,
-            { top: topOverlayOffset + 116 },
+            { top: topOverlayOffset + 156 },
           ]}
           pointerEvents="box-none"
         >
@@ -1245,8 +1509,8 @@ export default function HomeScreen() {
             onPress={() => Alert.alert(
               'Map legend',
               activeJourney
-                ? 'Orange pin: current route stop\nBlue pin: upcoming stop\nGray pin: passed stop\nTeal line: bus/taxi route routed along roads\nPink line: train route and railway indication\nYour marker follows your live phone location.'
-                : 'Blue pin: public transport stop\nPurple pin: transport hub — tap to see its routes\nOrange dot: searched location\nGreen ring: stop start zone\nPink line: rail indication\nOrange road: highway\nTraffic colors are off; the current map feed cannot show red-only traffic.'
+                ? 'Orange pin: current route stop\nTeal pin: upcoming stop\nGray pin: passed stop\nTraffic overlay: green smooth, amber moderate, red heavy\nRed/Orange triangles: accidents, road closures & commuter alerts'
+                : 'Teal pin: public transport stop (green ring = 100m start zone)\nPurple pin: transport hub — tap to see its routes\nOrange dot: searched Google Place\nIndigo WC pin: OpenStreetMap restroom\nCyan WiFi pin: OpenStreetMap WiFi location\nRed/Orange triangle: road closure, roadworks or accident\nTraffic overlay: green smooth, amber moderate, red delayed'
             )}
             accessibilityLabel="Map legend information"
           >
@@ -1280,7 +1544,7 @@ export default function HomeScreen() {
             onPress={handleRefreshAll}
             accessibilityLabel="Refresh stops and location"
           >
-            {isStopsLoading ? (
+            {isStopsLoading || isLayersLoading ? (
               <ActivityIndicator size="small" color={colors.primary} />
             ) : (
               <RefreshCw size={18} color={colors.text} />
@@ -1501,15 +1765,179 @@ export default function HomeScreen() {
                 </View>
               )}
 
-              {userLocation && (
-                <TouchableOpacity
-                  onPress={handleOpenTransitDirections}
-                  style={[styles.googleDirectionsButton, { backgroundColor: colors.primary }]}
-                >
-                  <Text style={styles.googleDirectionsText}>Open transit directions in Google Maps</Text>
-                  <ChevronRight size={17} color="#ffffff" />
-                </TouchableOpacity>
+              {stopsNearDestination.length > 0 && (
+                <View style={styles.nearbyDestStopsBox}>
+                  <Text style={[styles.nearbyDestStopsLabel, { color: colors.mutedText }]}>
+                    STOPS NEAR {searchedLocation.name.toUpperCase()} ({stopsNearDestination.length})
+                  </Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.routeOptions}>
+                    {stopsNearDestination.map((stop) => (
+                      <TouchableOpacity
+                        key={`dest-stop-${stop.id}`}
+                        onPress={() => handleSelectStop(stop.id)}
+                        style={[
+                          styles.nearbyDestChip,
+                          {
+                            backgroundColor: stop.id === selectedStopId ? colors.primary : `${colors.primary}12`,
+                            borderColor: stop.id === selectedStopId ? colors.primary : colors.border,
+                          },
+                        ]}
+                      >
+                        <Bus size={13} color={stop.id === selectedStopId ? '#ffffff' : colors.primary} />
+                        <Text
+                          style={[
+                            styles.routeOptionText,
+                            { color: stop.id === selectedStopId ? '#ffffff' : colors.text },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {stop.name} · {formatDistanceLabel(stop.distanceMeters)}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </ScrollView>
+                </View>
               )}
+
+            </View>
+          )}
+
+          {/* OpenStreetMap Restroom / WiFi Pin Details Sheet */}
+          {selectedAmenity && (
+            <View
+              style={[
+                styles.infoPinCard,
+                {
+                  backgroundColor: surfaceBg,
+                  borderColor: selectedAmenity.kind === 'wifi' ? '#06b6d4' : '#6366f1',
+                },
+              ]}
+            >
+              <View style={styles.destinationHeader}>
+                <View
+                  style={[
+                    styles.infoPinIconBox,
+                    { backgroundColor: selectedAmenity.kind === 'wifi' ? '#06b6d41f' : '#6366f11f' },
+                  ]}
+                >
+                  {selectedAmenity.kind === 'wifi' ? (
+                    <Wifi size={18} color="#06b6d4" />
+                  ) : (
+                    <Toilet size={18} color="#6366f1" />
+                  )}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={[
+                      styles.destinationEyebrow,
+                      { color: selectedAmenity.kind === 'wifi' ? '#06b6d4' : '#6366f1' },
+                    ]}
+                  >
+                    OPENSTREETMAP · {selectedAmenity.kind === 'wifi' ? 'WIFI LOCATION' : 'PUBLIC RESTROOM'}
+                  </Text>
+                  <Text style={[styles.destinationTitle, { color: colors.text }]} numberOfLines={1}>
+                    {selectedAmenity.name}
+                  </Text>
+                  <Text style={[styles.transitDisclaimer, { color: colors.mutedText }]} numberOfLines={2}>
+                    {selectedAmenity.subtitle}
+                    {userLocation
+                      ? ` · ${formatDistanceLabel(
+                          Math.round(
+                            calculateDistance(
+                              userLocation.lat,
+                              userLocation.lng,
+                              selectedAmenity.latitude,
+                              selectedAmenity.longitude
+                            ) * 1000
+                          )
+                        )} away`
+                      : ''}
+                  </Text>
+                </View>
+                <Pressable onPress={() => setSelectedAmenityId(null)} accessibilityLabel="Close amenity card">
+                  <X size={19} color={colors.mutedText} />
+                </Pressable>
+              </View>
+
+              <TouchableOpacity
+                onPress={() => openWalkingDirections(selectedAmenity.latitude, selectedAmenity.longitude)}
+                style={[
+                  styles.googleDirectionsButton,
+                  { backgroundColor: selectedAmenity.kind === 'wifi' ? '#06b6d4' : '#6366f1' },
+                ]}
+              >
+                <Text style={styles.googleDirectionsText}>Walk to {selectedAmenity.kind === 'wifi' ? 'WiFi spot' : 'restroom'}</Text>
+                <Navigation size={15} color="#ffffff" />
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {/* Road Closure / Accident Alert Details Sheet */}
+          {selectedIncident && (
+            <View
+              style={[
+                styles.infoPinCard,
+                {
+                  backgroundColor: surfaceBg,
+                  borderColor:
+                    selectedIncident.kind === 'accident'
+                      ? '#ef4444'
+                      : selectedIncident.kind === 'closure'
+                        ? '#f97316'
+                        : '#eab308',
+                },
+              ]}
+            >
+              <View style={styles.destinationHeader}>
+                <View
+                  style={[
+                    styles.infoPinIconBox,
+                    {
+                      backgroundColor:
+                        selectedIncident.kind === 'accident' ? '#ef444420' : '#f9731620',
+                    },
+                  ]}
+                >
+                  <TriangleAlert
+                    size={18}
+                    color={selectedIncident.kind === 'accident' ? '#ef4444' : '#f97316'}
+                  />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={[
+                      styles.destinationEyebrow,
+                      { color: selectedIncident.kind === 'accident' ? '#ef4444' : '#f97316' },
+                    ]}
+                  >
+                    {selectedIncident.source.toUpperCase()} · {selectedIncident.kind.toUpperCase()}
+                  </Text>
+                  <Text style={[styles.destinationTitle, { color: colors.text }]} numberOfLines={1}>
+                    {selectedIncident.title}
+                  </Text>
+                  <Text style={[styles.destinationDetail, { color: colors.text }]} numberOfLines={3}>
+                    {selectedIncident.description}
+                  </Text>
+                  {userLocation && (
+                    <Text style={[styles.transitDisclaimer, { color: colors.mutedText }]}>
+                      {formatDistanceLabel(
+                        Math.round(
+                          calculateDistance(
+                            userLocation.lat,
+                            userLocation.lng,
+                            selectedIncident.latitude,
+                            selectedIncident.longitude
+                          ) * 1000
+                        )
+                      )}{' '}
+                      from your location
+                    </Text>
+                  )}
+                </View>
+                <Pressable onPress={() => setSelectedIncidentId(null)} accessibilityLabel="Close alert card">
+                  <X size={19} color={colors.mutedText} />
+                </Pressable>
+              </View>
             </View>
           )}
 
@@ -1812,6 +2240,28 @@ const styles = StyleSheet.create({
     elevation: 6,
   },
   weatherText: { fontSize: 12, fontWeight: '700' },
+  layerBarContent: {
+    gap: 7,
+    paddingVertical: 1,
+  },
+  layerChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 16,
+    borderWidth: 1,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.14,
+    shadowRadius: 5,
+    elevation: 4,
+  },
+  layerChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
   legendDot: {
     width: 9,
     height: 9,
@@ -2091,105 +2541,41 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
   },
-  stopCard: {
-    marginHorizontal: 14,
-    borderRadius: 22,
-    borderWidth: 1.5,
-    padding: 14,
-    gap: 10,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.28,
-    shadowRadius: 16,
-    elevation: 12,
-  },
-  stopCardHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  stopCardIconBox: {
-    width: 40,
-    height: 40,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stopCardTitleBlock: {
-    flex: 1,
-  },
-  stopCardTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  stopCardMeta: {
-    fontSize: 12,
-    fontWeight: '600',
+  nearbyDestStopsBox: {
+    gap: 5,
     marginTop: 2,
   },
-  waitingPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderRadius: 12,
-  },
-  waitingPillText: {
-    fontSize: 12,
+  nearbyDestStopsLabel: {
+    fontSize: 10,
     fontWeight: '800',
+    letterSpacing: 0.8,
   },
-  dismissBtn: {
-    padding: 4,
-  },
-  perimeterBanner: {
+  nearbyDestChip: {
+    minHeight: 32,
+    maxWidth: 210,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 5,
     paddingHorizontal: 10,
-    paddingVertical: 8,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  infoPinCard: {
+    marginHorizontal: 14,
+    padding: 14,
+    borderRadius: 20,
+    borderWidth: 1.5,
+    gap: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.22,
+    shadowRadius: 12,
+    elevation: 10,
+  },
+  infoPinIconBox: {
+    width: 38,
+    height: 38,
     borderRadius: 12,
-    borderWidth: 1,
-  },
-  perimeterBannerText: {
-    flex: 1,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  cardActionsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  primaryActionBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 12,
-    borderRadius: 14,
-  },
-  primaryActionText: {
-    color: '#ffffff',
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  secondaryActionBtn: {
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    borderRadius: 14,
-    borderWidth: 1,
-  },
-  secondaryActionText: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  directionsIconBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },

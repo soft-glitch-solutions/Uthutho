@@ -40,6 +40,7 @@ import { supabase } from '@/lib/supabase';
 import { useFavorites, FavoriteItem } from '@/hook/useFavorites';
 import { useAuth } from '@/hook/useAuth';
 import { useTheme } from '@/context/ThemeContext';
+import { searchAddresses } from '@/services/addressAutocomplete';
 import { useRouter, useFocusEffect } from 'expo-router';
 import * as Location from 'expo-location';
 
@@ -513,28 +514,44 @@ export default function SearchScreen() {
         }
       }
 
-      // 5. Search for Physical Addresses (Geocoding)
+      // 5. Search for Physical Addresses via Google Places
       if (selectedFilter === 'all' || selectedFilter === 'nearby_spot') {
         try {
-          const geocoded = await Location.geocodeAsync(searchQuery);
-          if (geocoded && geocoded.length > 0) {
-            const first = geocoded[0];
-            results.push({
-              id: `address-${first.latitude}-${first.longitude}`,
-              name: searchQuery,
-              type: 'address',
-              data: { ...first, address: searchQuery },
-              coords: first,
+          const placeMatches = await searchAddresses(searchQuery, {
+            limit: 4,
+            userLat: userLocation?.latitude,
+            userLon: userLocation?.longitude,
+          });
+          if (placeMatches.length > 0) {
+            placeMatches.forEach((place) => {
+              results.push({
+                id: `address-${place.id}`,
+                name: place.label,
+                type: 'address',
+                data: {
+                  ...place,
+                  street: place.address,
+                  city: place.city || '',
+                },
+                coords: { latitude: place.latitude, longitude: place.longitude },
+                distance: place.distance,
+              });
             });
 
-            // NOW: Find transit stops near this geocoded address
+            const first = placeMatches[0];
+            // Find transit stops near the top searched place
             const { data: nearbyStops } = await supabase
               .from('stops')
-              .select('*'); // Fetch more to ensure we find nearby ones
+              .select('*')
+              .gte('latitude', first.latitude - 0.05)
+              .lte('latitude', first.latitude + 0.05)
+              .gte('longitude', first.longitude - 0.05)
+              .lte('longitude', first.longitude + 0.05)
+              .limit(60);
 
             if (nearbyStops) {
               const matchedStops: SearchResult[] = [];
-              nearbyStops.forEach(stop => {
+              nearbyStops.forEach((stop) => {
                 const distance = calculateDistance(
                   first.latitude,
                   first.longitude,
@@ -542,24 +559,24 @@ export default function SearchScreen() {
                   stop.longitude
                 );
 
-                if (distance < 3) { // Only show stops within 3km of the searched address
+                if (distance < 5) {
                   matchedStops.push({
                     id: `nearby-stop-${stop.id}`,
                     name: stop.name,
                     type: 'stop',
                     data: stop,
                     distance,
-                    contextTitle: `Near ${searchQuery}`
+                    coords: { latitude: stop.latitude, longitude: stop.longitude },
+                    contextTitle: `Near ${first.label}`
                   });
                 }
               });
 
-              // Add top 4 closest stops
               results.push(...matchedStops.sort((a, b) => (a.distance || 0) - (b.distance || 0)).slice(0, 4));
             }
           }
         } catch (error) {
-          console.warn('Geocoding error:', error);
+          console.warn('Google Places search error:', error);
         }
       }
 
@@ -712,7 +729,7 @@ export default function SearchScreen() {
           router.push(`/route-details?routeId=${result.id}`);
           break;
         case 'stop':
-          router.push(`/stop-details?stopId=${result.id}`);
+          router.push(`/stop-details?stopId=${result.data?.id || result.id}`);
           break;
         case 'nearby_spot':
           // You might want to create a nearby-spot-details screen
@@ -720,11 +737,12 @@ export default function SearchScreen() {
           break;
         case 'address':
           router.push({
-            pathname: '/Map',
-            params: { 
-              latitude: result.coords?.latitude, 
-              longitude: result.coords?.longitude,
-              label: result.name
+            pathname: '/(app)/(tabs)/home',
+            params: {
+              searchLat: String(result.coords?.latitude ?? ''),
+              searchLng: String(result.coords?.longitude ?? ''),
+              searchName: result.name,
+              searchAddress: result.data?.street || result.name,
             }
           });
           break;
