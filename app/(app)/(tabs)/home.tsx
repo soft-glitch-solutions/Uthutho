@@ -1316,7 +1316,7 @@ export default function HomeScreen() {
             </Pressable>
 
             <Pressable onPress={handleSearchPress} style={styles.searchTrigger}>
-              <Search size={18} color={colors.primary} />
+
               <Text
                 style={[styles.searchPlaceholder, { color: colors.placeholder }]}
                 numberOfLines={1}
