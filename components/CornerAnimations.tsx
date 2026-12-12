@@ -3,9 +3,9 @@ import { View, Animated, StyleSheet, useWindowDimensions, Platform } from 'react
 import { SvgXml } from 'react-native-svg';
 import { Asset } from 'expo-asset';
 
-const blueAsset = require('../../assets/animations/Uthutho_blue.svg');
-const orangeAsset = require('../../assets/animations/Uthutho_orange.svg');
-const pinkAsset = require('../../assets/animations/Uthutho_pink.svg');
+const blueAsset = require('../assets/animations/Uthutho_blue.svg');
+const orangeAsset = require('../assets/animations/Uthutho_orange.svg');
+const pinkAsset = require('../assets/animations/Uthutho_pink.svg');
 
 const useSvgAsset = (assetReq: any) => {
   const [xml, setXml] = useState<string | null>(null);

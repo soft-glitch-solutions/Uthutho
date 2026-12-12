@@ -3,6 +3,8 @@ import React, { useEffect } from 'react';
 import { Stack, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { Platform } from 'react-native';
+import Constants from 'expo-constants';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import * as SystemUI from 'expo-system-ui';
 import { ThemeProvider, useTheme } from '../context/ThemeContext';
 
@@ -18,10 +20,9 @@ let Notifications: any = null;
 
 if (Platform.OS !== 'web') {
   Linking = require('expo-linking');
-  Notifications = require('expo-notifications');
 
-  // Only set notification handler on native
-  if (Notifications) {
+  if (Constants.executionEnvironment !== 'storeClient') {
+    Notifications = require('expo-notifications');
     Notifications.setNotificationHandler({
       handleNotification: async () => ({
         shouldShowAlert: true,
@@ -167,9 +168,11 @@ export default function RootLayout() {
   }, []);
 
   return (
-    <ThemeProvider>
-      <RootLayoutContent />
-    </ThemeProvider>
+    <SafeAreaProvider>
+      <ThemeProvider>
+        <RootLayoutContent />
+      </ThemeProvider>
+    </SafeAreaProvider>
   );
 }
 
@@ -200,9 +203,9 @@ function RootLayoutContent() {
             }}
           >
             <Stack.Screen name="index" options={{ gestureEnabled: false }} />
-            <Stack.Screen name="onboarding" options={{ gestureEnabled: false }} />
-            <Stack.Screen name="confirmation" options={{ gestureEnabled: false }} />
-            <Stack.Screen name="auth" options={{ gestureEnabled: false }} />
+            <Stack.Screen name="onboarding/index" options={{ gestureEnabled: false }} />
+            <Stack.Screen name="confirmation/index" options={{ gestureEnabled: false }} />
+            <Stack.Screen name="auth/index" options={{ gestureEnabled: false }} />
             <Stack.Screen name="reset-password" options={{ gestureEnabled: false }} />
             <Stack.Screen name="auth/callback" options={{ gestureEnabled: false }} />
             <Stack.Screen name="(app)" options={{ gestureEnabled: false }} />

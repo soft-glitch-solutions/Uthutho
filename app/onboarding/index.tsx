@@ -15,7 +15,7 @@ import { supabase } from '../../lib/supabase';
 import { ArrowRight, MapPin, Users, MessageCircle, ChevronLeft, Navigation } from 'lucide-react-native';
 import { DotLottieReact } from '@lottiefiles/dotlottie-react';
 import LottieView from 'lottie-react-native';
-import { CornerAnimations } from './CornerAnimations';
+import { CornerAnimations } from '@/components/CornerAnimations';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const isDesktop = SCREEN_WIDTH >= 1024;

@@ -1,10 +1,18 @@
 import { Platform } from 'react-native';
 import Constants from 'expo-constants';
-import * as Notifications from 'expo-notifications';
 import * as Device from 'expo-device';
 import { supabase } from '@/lib/supabase';
 
 export async function registerPushToken(userId: string) {
+  if (
+    Platform.OS === 'web' ||
+    Constants.executionEnvironment === 'storeClient'
+  ) {
+    return;
+  }
+
+  const Notifications = require('expo-notifications') as typeof import('expo-notifications');
+
   if (Platform.OS === 'android') {
     await Notifications.setNotificationChannelAsync('default', {
       name: 'default',

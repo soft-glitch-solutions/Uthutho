@@ -1,4 +1,31 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+  Modal,
+  Alert,
+  StatusBar,
+  ScrollView,
+  BackHandler,
+  Animated,
+  Easing,
+} from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Haptics from 'expo-haptics';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect, useNavigation } from 'expo-router';
+import Svg, {
+  Rect,
+  Circle,
+  Line,
+  Path,
+  G,
+  Text as SvgText,
+} from 'react-native-svg';
+import RouteGameCanvas from '@/components/routes/RouteGameCanvas';
+import RouteGameMetrics from '@/components/routes/RouteGameMetrics';
 
 /* ============================================================
    TYPES & CONSTANTS
@@ -32,19 +59,6 @@ interface Point {
   y: number;
 }
 
-interface ApplixirOptions {
-  apiKey: string;
-  injectionElementId: string;
-  adStatusCallbackFn: (status: { type: string }) => void;
-  adErrorCallbackFn: (error: { getError: () => { data: unknown } }) => void;
-}
-
-declare global {
-  interface Window {
-    initializeAndOpenPlayer?: (options: ApplixirOptions) => void;
-  }
-}
-
 interface MazeCell {
   walls: [boolean, boolean, boolean, boolean]; // N, E, S, W
   visited: boolean;
@@ -62,7 +76,7 @@ interface PassengerEntity {
   x: number;
   y: number;
   got: boolean;
-  roleIndex: number; // 0..5
+  roleIndex: number;
   waving: boolean;
   fareAmount: number;
   bonusEarned: number;
@@ -172,1021 +186,6 @@ const PATROL_LINES: PatrolDialogue[] = [
 ];
 
 const STORAGE_KEY = 'uthutho_route_runner_save_v1';
-const APPLIXIR_API_KEY = '5a4db0c5-0000-4000-8000-5a4db0c50001';
-const APPLIXIR_SCRIPT_ID = 'applixir-ad-sdk';
-
-function loadSavedProgress(): SavedGameProgress | null {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return null;
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return null;
-    return {
-      level: Math.max(1, Math.floor(Number(parsed.level) || 1)),
-      cash: Math.max(0, Math.floor(Number(parsed.cash) || 0)),
-      fuel: Math.max(10, Math.min(100, Math.round(Number(parsed.fuel) || 100))),
-      streak: Math.max(0, Math.floor(Number(parsed.streak) || 0)),
-      bestStreak: Math.max(0, Math.floor(Number(parsed.bestStreak) || 0)),
-      caughtCount: Math.max(0, Math.floor(Number(parsed.caughtCount) || 0)),
-      bribeCount: Math.max(0, Math.floor(Number(parsed.bribeCount) || 0)),
-      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
-    };
-  } catch {
-    return null;
-  }
-}
-
-function saveProgressToStorage(data: Omit<SavedGameProgress, 'updatedAt'>): SavedGameProgress {
-  const payload: SavedGameProgress = {
-    ...data,
-    level: Math.max(1, Math.floor(data.level)),
-    cash: Math.max(0, Math.floor(data.cash)),
-    fuel: Math.max(0, Math.min(100, Math.round(data.fuel))),
-    streak: Math.max(0, Math.floor(data.streak)),
-    bestStreak: Math.max(0, Math.floor(data.bestStreak)),
-    caughtCount: Math.max(0, Math.floor(data.caughtCount)),
-    bribeCount: Math.max(0, Math.floor(data.bribeCount)),
-    updatedAt: new Date().toISOString(),
-  };
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-    }
-  } catch {
-    // Ignore storage quota errors
-  }
-  return payload;
-}
-
-function clearSavedProgress(): void {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.removeItem(STORAGE_KEY);
-    }
-  } catch {
-    // Ignore storage errors
-  }
-}
-
-function getTrackForLevelAndScreen(screenState: ScreenState, lvl: number): SoundTrackId | null {
-  if (screenState === 'start') {
-    return 'menu';
-  }
-  if (screenState === 'levelIntro') {
-    return null;
-  }
-  const safeLvl = Math.max(1, Math.floor(lvl || 1));
-  if (safeLvl % 5 === 0) {
-    return 'rush';
-  }
-  return LEVEL_RIDE_TRACKS[(safeLvl - 1) % LEVEL_RIDE_TRACKS.length];
-}
-
-/* ============================================================
-   SINGLE-TRACK WEB AUDIO ENGINE
-   ============================================================ */
-
-interface GrooveHit {
-  t: number;
-  notes: number[];
-  d: number;
-  g: number;
-}
-
-interface BassHit {
-  t: number;
-  f: number;
-  d: number;
-}
-
-interface TrackBar {
-  bass: BassHit[];
-  pianoHits: GrooveHit[];
-  kicks: number[];
-  hats: number[];
-}
-
-const SOUNDTRACK_LIBRARY: Record<
-  SoundTrackId,
-  { intervalMs: number; lowpassMax: number; bars: TrackBar[] }
-> = {
-  menu: {
-    intervalMs: 1760,
-    lowpassMax: 1320,
-    bars: [
-      {
-        bass: [
-          { t: 0.0, f: 65.41, d: 0.82 },
-          { t: 0.88, f: 55.0, d: 0.82 },
-        ],
-        pianoHits: [
-          { t: 0.0, notes: [261.63, 329.63, 392.0, 493.88], d: 0.96, g: 0.042 },
-          { t: 0.44, notes: [587.33], d: 0.62, g: 0.032 },
-          { t: 0.88, notes: [220.0, 261.63, 329.63, 392.0], d: 0.96, g: 0.042 },
-          { t: 1.32, notes: [493.88], d: 0.58, g: 0.03 },
-        ],
-        kicks: [0.0, 0.88],
-        hats: [0.44, 1.32],
-      },
-      {
-        bass: [
-          { t: 0.0, f: 87.31, d: 0.82 },
-          { t: 0.88, f: 49.0, d: 0.82 },
-        ],
-        pianoHits: [
-          { t: 0.0, notes: [174.61, 261.63, 329.63, 440.0], d: 0.96, g: 0.042 },
-          { t: 0.44, notes: [523.25], d: 0.62, g: 0.032 },
-          { t: 0.88, notes: [196.0, 246.94, 349.23, 440.0], d: 0.96, g: 0.042 },
-          { t: 1.32, notes: [587.33], d: 0.58, g: 0.03 },
-        ],
-        kicks: [0.0, 0.88],
-        hats: [0.44, 1.32],
-      },
-    ],
-  },
-  jazz: {
-    intervalMs: 1560,
-    lowpassMax: 1680,
-    bars: [
-      {
-        bass: [
-          { t: 0.0, f: 65.41, d: 0.46 },
-          { t: 0.39, f: 98.0, d: 0.42 },
-          { t: 0.78, f: 82.41, d: 0.44 },
-          { t: 1.17, f: 98.0, d: 0.46 },
-        ],
-        pianoHits: [
-          { t: 0.0, notes: [261.63, 329.63, 392.0, 493.88, 587.33], d: 0.64, g: 0.048 },
-          { t: 0.58, notes: [329.63, 392.0, 587.33], d: 0.5, g: 0.042 },
-          { t: 0.98, notes: [392.0, 493.88, 659.25], d: 0.58, g: 0.046 },
-        ],
-        kicks: [0.0, 0.78],
-        hats: [0.2, 0.58, 0.98, 1.36],
-      },
-      {
-        bass: [
-          { t: 0.0, f: 55.0, d: 0.46 },
-          { t: 0.39, f: 82.41, d: 0.42 },
-          { t: 0.78, f: 73.42, d: 0.44 },
-          { t: 1.17, f: 82.41, d: 0.46 },
-        ],
-        pianoHits: [
-          { t: 0.0, notes: [220.0, 261.63, 329.63, 392.0, 493.88], d: 0.64, g: 0.048 },
-          { t: 0.58, notes: [293.66, 369.99, 440.0, 523.25], d: 0.5, g: 0.042 },
-          { t: 0.98, notes: [329.63, 440.0, 587.33], d: 0.58, g: 0.046 },
-        ],
-        kicks: [0.0, 0.78],
-        hats: [0.2, 0.58, 0.98, 1.36],
-      },
-    ],
-  },
-  lofi: {
-    intervalMs: 1680,
-    lowpassMax: 1180,
-    bars: [
-      {
-        bass: [
-          { t: 0.0, f: 73.42, d: 0.76 },
-          { t: 0.84, f: 55.0, d: 0.76 },
-        ],
-        pianoHits: [
-          { t: 0.0, notes: [293.66, 349.23, 440.0, 523.25], d: 0.92, g: 0.044 },
-          { t: 0.84, notes: [220.0, 261.63, 329.63, 392.0], d: 0.92, g: 0.044 },
-          { t: 1.26, notes: [440.0, 523.25], d: 0.52, g: 0.034 },
-        ],
-        kicks: [0.0, 0.96],
-        hats: [0.42, 0.84, 1.26],
-      },
-      {
-        bass: [
-          { t: 0.0, f: 87.31, d: 0.76 },
-          { t: 0.84, f: 98.0, d: 0.76 },
-        ],
-        pianoHits: [
-          { t: 0.0, notes: [174.61, 220.0, 261.63, 329.63], d: 0.92, g: 0.044 },
-          { t: 0.84, notes: [196.0, 246.94, 293.66, 392.0], d: 0.92, g: 0.044 },
-        ],
-        kicks: [0.0, 0.84],
-        hats: [0.42, 1.26],
-      },
-    ],
-  },
-  midnight: {
-    intervalMs: 1520,
-    lowpassMax: 1420,
-    bars: [
-      {
-        bass: [
-          { t: 0.0, f: 73.42, d: 0.58 },
-          { t: 0.38, f: 73.42, d: 0.42 },
-          { t: 0.76, f: 58.27, d: 0.58 },
-          { t: 1.14, f: 65.41, d: 0.5 },
-        ],
-        pianoHits: [
-          { t: 0.0, notes: [293.66, 349.23, 440.0, 523.25], d: 0.76, g: 0.042 },
-          { t: 0.76, notes: [233.08, 293.66, 349.23, 440.0], d: 0.76, g: 0.042 },
-          { t: 1.14, notes: [261.63, 329.63, 392.0, 493.88], d: 0.54, g: 0.038 },
-        ],
-        kicks: [0.0, 0.76],
-        hats: [0.38, 0.76, 1.14],
-      },
-      {
-        bass: [
-          { t: 0.0, f: 49.0, d: 0.58 },
-          { t: 0.38, f: 73.42, d: 0.42 },
-          { t: 0.76, f: 55.0, d: 0.58 },
-          { t: 1.14, f: 82.41, d: 0.5 },
-        ],
-        pianoHits: [
-          { t: 0.0, notes: [196.0, 293.66, 349.23, 440.0], d: 0.76, g: 0.042 },
-          { t: 0.76, notes: [220.0, 261.63, 329.63, 440.0], d: 0.76, g: 0.042 },
-        ],
-        kicks: [0.0, 0.76],
-        hats: [0.38, 1.14],
-      },
-    ],
-  },
-  rush: {
-    intervalMs: 1180,
-    lowpassMax: 1980,
-    bars: [
-      {
-        bass: [
-          { t: 0.0, f: 65.41, d: 0.34 },
-          { t: 0.295, f: 77.78, d: 0.34 },
-          { t: 0.59, f: 98.0, d: 0.34 },
-          { t: 0.885, f: 87.31, d: 0.38 },
-        ],
-        pianoHits: [
-          { t: 0.0, notes: [261.63, 329.63, 392.0, 523.25], d: 0.42, g: 0.05 },
-          { t: 0.295, notes: [311.13, 392.0, 466.16], d: 0.38, g: 0.044 },
-          { t: 0.59, notes: [293.66, 392.0, 493.88, 587.33], d: 0.42, g: 0.05 },
-          { t: 0.885, notes: [349.23, 440.0, 523.25], d: 0.42, g: 0.046 },
-        ],
-        kicks: [0.0, 0.59],
-        hats: [0.15, 0.295, 0.44, 0.59, 0.74, 0.885, 1.03],
-      },
-      {
-        bass: [
-          { t: 0.0, f: 55.0, d: 0.34 },
-          { t: 0.295, f: 65.41, d: 0.34 },
-          { t: 0.59, f: 73.42, d: 0.34 },
-          { t: 0.885, f: 98.0, d: 0.38 },
-        ],
-        pianoHits: [
-          { t: 0.0, notes: [220.0, 261.63, 329.63, 440.0], d: 0.42, g: 0.05 },
-          { t: 0.295, notes: [261.63, 329.63, 392.0], d: 0.38, g: 0.044 },
-          { t: 0.59, notes: [293.66, 369.99, 440.0, 587.33], d: 0.42, g: 0.05 },
-          { t: 0.885, notes: [246.94, 329.63, 493.88], d: 0.42, g: 0.046 },
-        ],
-        kicks: [0.0, 0.59],
-        hats: [0.15, 0.295, 0.44, 0.59, 0.74, 0.885, 1.03],
-      },
-    ],
-  },
-};
-
-class SoundEngine {
-  private ctx: AudioContext | null = null;
-  private musicMasterGain: GainNode | null = null;
-  private roadNoiseGain: GainNode | null = null;
-  private roadFilter: BiquadFilterNode | null = null;
-  private grooveTimer: number | null = null;
-  private activeIntervalMs = 0;
-  private barIndex = 0;
-
-  public sfxEnabled = true;
-  public musicEnabled = true;
-  public currentTrack: SoundTrackId | null = 'menu';
-  private isCruising = false;
-  private onTrackChange?: (track: SoundTrackId | null) => void;
-
-  public setTrackChangeListener(cb?: (track: SoundTrackId | null) => void) {
-    this.onTrackChange = cb;
-  }
-
-  private ensureContext(): AudioContext | null {
-    if (typeof window === 'undefined') return null;
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return null;
-    if (!this.ctx) {
-      this.ctx = new AudioCtx();
-    }
-    if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
-    }
-    return this.ctx;
-  }
-
-  public lockTrackForLevel(screenState: ScreenState, level: number) {
-    const nextTrack = getTrackForLevelAndScreen(screenState, level);
-    const changed = this.currentTrack !== nextTrack;
-    this.currentTrack = nextTrack;
-    this.barIndex = 0;
-    if (changed) {
-      this.onTrackChange?.(nextTrack);
-    }
-    if (!nextTrack) {
-      this.stopGrooveBed();
-      return;
-    }
-    if (this.musicEnabled && this.ctx) {
-      this.startGrooveBed(this.ctx, true);
-    }
-  }
-
-  public cycleTrack() {
-    const order: SoundTrackId[] = ['menu', ...LEVEL_RIDE_TRACKS, 'rush'];
-    const currIdx = this.currentTrack ? order.indexOf(this.currentTrack) : 0;
-    const nextTrack = order[(currIdx + 1) % order.length];
-    this.currentTrack = nextTrack;
-    this.barIndex = 0;
-    this.onTrackChange?.(nextTrack);
-    if (this.musicEnabled && this.ctx) {
-      this.startGrooveBed(this.ctx, true);
-    }
-  }
-
-  public unlockAndSync(isMoving = false) {
-    this.isCruising = isMoving;
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-
-    if (this.musicEnabled && this.currentTrack) {
-      this.startGrooveBed(ctx, false);
-    } else {
-      this.stopGrooveBed();
-    }
-
-    if (this.roadNoiseGain && this.roadFilter) {
-      const now = ctx.currentTime;
-      const targetNoise =
-        this.musicEnabled && this.currentTrack ? (isMoving ? 0.04 : 0.016) : 0.0001;
-      const targetFreq = isMoving ? 380 : 220;
-      this.roadNoiseGain.gain.setTargetAtTime(targetNoise, now, 0.14);
-      this.roadFilter.frequency.setTargetAtTime(targetFreq, now, 0.16);
-    }
-  }
-
-  public setCruising(moving: boolean) {
-    this.isCruising = moving;
-    if (
-      !this.ctx ||
-      !this.musicEnabled ||
-      !this.currentTrack ||
-      !this.roadNoiseGain ||
-      !this.roadFilter
-    ) {
-      return;
-    }
-    const now = this.ctx.currentTime;
-    this.roadNoiseGain.gain.setTargetAtTime(moving ? 0.04 : 0.016, now, 0.14);
-    this.roadFilter.frequency.setTargetAtTime(moving ? 380 : 220, now, 0.16);
-  }
-
-  public setMusicEnabled(enabled: boolean) {
-    this.musicEnabled = enabled;
-    if (!enabled || !this.currentTrack) {
-      this.stopGrooveBed();
-      return;
-    }
-    const ctx = this.ensureContext();
-    if (ctx) {
-      this.startGrooveBed(ctx, true);
-    }
-  }
-
-  private playPianoPluck(
-    ctx: AudioContext,
-    dest: AudioNode,
-    freq: number,
-    startTime: number,
-    duration: number,
-    peakGain: number,
-    lowpassMax: number
-  ) {
-    const osc1 = ctx.createOscillator();
-    const osc2 = ctx.createOscillator();
-    const filter = ctx.createBiquadFilter();
-    const gain = ctx.createGain();
-
-    osc1.type = 'triangle';
-    osc1.frequency.setValueAtTime(freq, startTime);
-
-    osc2.type = 'sine';
-    osc2.frequency.setValueAtTime(freq * 2, startTime);
-
-    const overtoneGain = ctx.createGain();
-    overtoneGain.gain.setValueAtTime(0.22, startTime);
-
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(lowpassMax, startTime);
-    filter.frequency.exponentialRampToValueAtTime(420, startTime + duration);
-
-    gain.gain.setValueAtTime(0.0008, startTime);
-    gain.gain.linearRampToValueAtTime(peakGain, startTime + 0.018);
-    gain.gain.exponentialRampToValueAtTime(0.0008, startTime + duration);
-
-    osc1.connect(filter);
-    osc2.connect(overtoneGain);
-    overtoneGain.connect(filter);
-    filter.connect(gain);
-    gain.connect(dest);
-
-    osc1.start(startTime);
-    osc2.start(startTime);
-    osc1.stop(startTime + duration + 0.04);
-    osc2.stop(startTime + duration + 0.04);
-  }
-
-  private playBassNote(
-    ctx: AudioContext,
-    dest: AudioNode,
-    freq: number,
-    startTime: number,
-    duration: number,
-    peakGain = 0.115
-  ) {
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(freq, startTime);
-
-    gain.gain.setValueAtTime(0.001, startTime);
-    gain.gain.linearRampToValueAtTime(peakGain, startTime + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
-
-    osc.connect(gain);
-    gain.connect(dest);
-    osc.start(startTime);
-    osc.stop(startTime + duration + 0.04);
-  }
-
-  private startGrooveBed(ctx: AudioContext, forceReschedule = false) {
-    if (!this.currentTrack) {
-      this.stopGrooveBed();
-      return;
-    }
-    const spec = SOUNDTRACK_LIBRARY[this.currentTrack];
-    if (
-      this.musicMasterGain &&
-      this.grooveTimer !== null &&
-      !forceReschedule &&
-      this.activeIntervalMs === spec.intervalMs
-    ) {
-      this.musicMasterGain.gain.setTargetAtTime(0.3, ctx.currentTime, 0.16);
-      return;
-    }
-
-    if (this.grooveTimer !== null) {
-      clearInterval(this.grooveTimer);
-      this.grooveTimer = null;
-    }
-
-    if (!this.musicMasterGain) {
-      const master = ctx.createGain();
-      master.gain.setValueAtTime(0.001, ctx.currentTime);
-      master.gain.linearRampToValueAtTime(0.3, ctx.currentTime + 0.4);
-      master.connect(ctx.destination);
-      this.musicMasterGain = master;
-
-      const bufferSize = ctx.sampleRate * 2;
-      const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-      const data = noiseBuffer.getChannelData(0);
-      let b0 = 0,
-        b1 = 0,
-        b2 = 0;
-      for (let i = 0; i < bufferSize; i++) {
-        const white = Math.random() * 2 - 1;
-        b0 = 0.99765 * b0 + white * 0.099046;
-        b1 = 0.963 * b1 + white * 0.2965164;
-        b2 = 0.57 * b2 + white * 1.0526913;
-        data[i] = (b0 + b1 + b2 + white * 0.1848) * 0.055;
-      }
-
-      const noiseSource = ctx.createBufferSource();
-      noiseSource.buffer = noiseBuffer;
-      noiseSource.loop = true;
-
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(this.isCruising ? 380 : 220, ctx.currentTime);
-
-      const noiseGain = ctx.createGain();
-      noiseGain.gain.setValueAtTime(this.isCruising ? 0.04 : 0.016, ctx.currentTime);
-
-      noiseSource.connect(filter);
-      filter.connect(noiseGain);
-      noiseGain.connect(master);
-      noiseSource.start();
-
-      this.roadFilter = filter;
-      this.roadNoiseGain = noiseGain;
-    } else {
-      this.musicMasterGain.gain.setTargetAtTime(0.3, ctx.currentTime, 0.14);
-    }
-
-    const master = this.musicMasterGain;
-
-    const triggerRidingBar = () => {
-      if (!this.ctx || !this.musicEnabled || !this.currentTrack || !this.musicMasterGain) return;
-      if (this.ctx.state === 'suspended') return;
-
-      const activeSpec = SOUNDTRACK_LIBRARY[this.currentTrack];
-      const bar = activeSpec.bars[this.barIndex % activeSpec.bars.length];
-      this.barIndex++;
-
-      const now = this.ctx.currentTime;
-      const cruiseBoost = this.isCruising ? 1.15 : 0.95;
-
-      bar.bass.forEach((b) => {
-        if (!this.ctx || !this.musicMasterGain) return;
-        this.playBassNote(ctx, master, b.f, now + b.t, b.d, 0.11 * cruiseBoost);
-      });
-
-      bar.pianoHits.forEach((hit) => {
-        if (!this.ctx || !this.musicMasterGain) return;
-        hit.notes.forEach((freq, idx) => {
-          this.playPianoPluck(
-            ctx,
-            master,
-            freq,
-            now + hit.t + idx * 0.022,
-            hit.d,
-            hit.g * cruiseBoost,
-            activeSpec.lowpassMax
-          );
-        });
-      });
-
-      bar.kicks.forEach((offset, idx) => {
-        if (!this.ctx || !this.musicMasterGain) return;
-        const kt = now + offset;
-        const kick = ctx.createOscillator();
-        const kg = ctx.createGain();
-        kick.type = 'sine';
-        kick.frequency.setValueAtTime(idx === 0 ? 92 : 76, kt);
-        kick.frequency.exponentialRampToValueAtTime(36, kt + 0.24);
-
-        kg.gain.setValueAtTime((idx === 0 ? 0.13 : 0.09) * cruiseBoost, kt);
-        kg.gain.exponentialRampToValueAtTime(0.001, kt + 0.26);
-
-        kick.connect(kg);
-        kg.connect(master);
-        kick.start(kt);
-        kick.stop(kt + 0.28);
-      });
-
-      bar.hats.forEach((hatTime) => {
-        if (!this.ctx || !this.musicMasterGain) return;
-        const hat = ctx.createOscillator();
-        const hg = ctx.createGain();
-        hat.type = 'triangle';
-        hat.frequency.setValueAtTime(3100, now + hatTime);
-        hat.frequency.exponentialRampToValueAtTime(1250, now + hatTime + 0.08);
-
-        hg.gain.setValueAtTime(0.018 * cruiseBoost, now + hatTime);
-        hg.gain.exponentialRampToValueAtTime(0.0008, now + hatTime + 0.09);
-
-        hat.connect(hg);
-        hg.connect(master);
-        hat.start(now + hatTime);
-        hat.stop(now + hatTime + 0.1);
-      });
-    };
-
-    triggerRidingBar();
-    this.activeIntervalMs = spec.intervalMs;
-    this.grooveTimer = window.setInterval(triggerRidingBar, spec.intervalMs);
-  }
-
-  private stopGrooveBed() {
-    if (this.grooveTimer !== null) {
-      clearInterval(this.grooveTimer);
-      this.grooveTimer = null;
-    }
-    this.activeIntervalMs = 0;
-    if (this.musicMasterGain && this.ctx) {
-      this.musicMasterGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.08);
-    }
-  }
-
-  private getSfxContext(): AudioContext | null {
-    if (!this.sfxEnabled) return null;
-    return this.ensureContext();
-  }
-
-  public playMove() {
-    const ctx = this.getSfxContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(145, now);
-    osc.frequency.exponentialRampToValueAtTime(68, now + 0.16);
-
-    gain.gain.setValueAtTime(0.095, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.18);
-  }
-
-  public playBlocked() {
-    const ctx = this.getSfxContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(105, now);
-    osc.frequency.exponentialRampToValueAtTime(48, now + 0.2);
-
-    gain.gain.setValueAtTime(0.09, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.22);
-  }
-
-  public playPickup(streak = 1) {
-    const ctx = this.getSfxContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const boost = Math.min(260, Math.max(0, (streak - 1) * 45));
-    const notes = [523.25 + boost, 659.25 + boost, 783.99 + boost, 1046.5 + boost];
-
-    notes.forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      const start = now + idx * 0.085;
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, start);
-
-      gain.gain.setValueAtTime(0.001, start);
-      gain.gain.linearRampToValueAtTime(0.12, start + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.28);
-
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(start);
-      osc.stop(start + 0.3);
-    });
-  }
-
-  public playPoliceWoopWoop() {
-    const ctx = this.getSfxContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-
-    const sweeps = [
-      { start: now, dur: 0.44, low: 460, high: 980 },
-      { start: now + 0.46, dur: 0.48, low: 480, high: 1040 },
-      { start: now + 0.96, dur: 0.42, low: 450, high: 920 },
-    ];
-
-    sweeps.forEach(({ start, dur, low, high }) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sawtooth';
-
-      osc.frequency.setValueAtTime(low, start);
-      osc.frequency.exponentialRampToValueAtTime(high, start + dur * 0.55);
-      osc.frequency.exponentialRampToValueAtTime(low * 0.9, start + dur);
-
-      gain.gain.setValueAtTime(0.001, start);
-      gain.gain.linearRampToValueAtTime(0.125, start + 0.05);
-      gain.gain.setValueAtTime(0.125, start + dur * 0.72);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
-
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(start);
-      osc.stop(start + dur + 0.03);
-    });
-  }
-
-  public playRefill() {
-    const ctx = this.getSfxContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(260, now);
-    osc.frequency.exponentialRampToValueAtTime(720, now + 0.52);
-
-    gain.gain.setValueAtTime(0.115, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.56);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.58);
-  }
-
-  public playLowFuel() {
-    const ctx = this.getSfxContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(250, now);
-    osc.frequency.linearRampToValueAtTime(110, now + 0.65);
-
-    gain.gain.setValueAtTime(0.1, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.68);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.7);
-  }
-
-  public playRouteComplete() {
-    const ctx = this.getSfxContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const chord = [523.25, 659.25, 783.99, 1046.5, 1318.5];
-    chord.forEach((freq, i) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      const t = now + i * 0.11;
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, t);
-
-      gain.gain.setValueAtTime(0.001, t);
-      gain.gain.linearRampToValueAtTime(0.125, t + 0.03);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.46);
-
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(t);
-      osc.stop(t + 0.48);
-    });
-  }
-
-  public playClick() {
-    const ctx = this.getSfxContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(440, now);
-    osc.frequency.exponentialRampToValueAtTime(260, now + 0.12);
-
-    gain.gain.setValueAtTime(0.075, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.14);
-  }
-}
-
-const soundEngine = new SoundEngine();
-
-/* ============================================================
-   CUSTOM VECTOR ICONS & ANIMATION KEYFRAMES
-   ============================================================ */
-
-const APP_ANIMATION_CSS = `
-  @keyframes summarySmashIn {
-    0% {
-      opacity: 0;
-      transform: scale(1.22) translateY(-18px) rotate(-1.5deg);
-    }
-    55% {
-      opacity: 1;
-      transform: scale(0.97) translateY(3px) rotate(0.5deg);
-    }
-    78% {
-      transform: scale(1.015) translateY(-1px) rotate(0deg);
-    }
-    100% {
-      opacity: 1;
-      transform: scale(1) translateY(0) rotate(0deg);
-    }
-  }
-
-  @keyframes rowSlideStagger {
-    0% {
-      opacity: 0;
-      transform: translateX(-14px);
-    }
-    100% {
-      opacity: 1;
-      transform: translateX(0);
-    }
-  }
-
-  @keyframes badgeSnap {
-    0% {
-      opacity: 0;
-      transform: scale(0.75);
-    }
-    70% {
-      opacity: 1;
-      transform: scale(1.06);
-    }
-    100% {
-      opacity: 1;
-      transform: scale(1);
-    }
-  }
-
-  @keyframes pulseRing {
-    0%, 100% {
-      box-shadow: 0 0 0 0 rgba(30, 162, 177, 0.35);
-    }
-    50% {
-      box-shadow: 0 0 0 6px rgba(30, 162, 177, 0);
-    }
-  }
-
-  @keyframes progressSweep {
-    0% {
-      transform: translateX(-100%);
-    }
-    100% {
-      transform: translateX(100%);
-    }
-  }
-
-  .uthutho-summary-smash {
-    animation: summarySmashIn 0.44s cubic-bezier(0.22, 1.28, 0.36, 1) both;
-  }
-
-  .uthutho-row-stagger-1 {
-    animation: rowSlideStagger 0.32s cubic-bezier(0.22, 1, 0.36, 1) 0.08s both;
-  }
-  .uthutho-row-stagger-2 {
-    animation: rowSlideStagger 0.32s cubic-bezier(0.22, 1, 0.36, 1) 0.15s both;
-  }
-  .uthutho-row-stagger-3 {
-    animation: rowSlideStagger 0.32s cubic-bezier(0.22, 1, 0.36, 1) 0.22s both;
-  }
-  .uthutho-row-stagger-4 {
-    animation: rowSlideStagger 0.32s cubic-bezier(0.22, 1, 0.36, 1) 0.29s both;
-  }
-
-  .uthutho-badge-snap {
-    animation: badgeSnap 0.36s cubic-bezier(0.22, 1.3, 0.36, 1) 0.12s both;
-  }
-
-  .uthutho-cta-pulse {
-    animation: pulseRing 2.1s infinite;
-  }
-
-  @keyframes adSpinner {
-    to {
-      transform: rotate(360deg);
-    }
-  }
-
-  .uthutho-ad-spinner {
-    display: inline-block;
-    width: 12px;
-    height: 12px;
-    margin-right: 8px;
-    border: 2px solid currentColor;
-    border-top-color: transparent;
-    border-radius: 50%;
-    vertical-align: -2px;
-    animation: adSpinner 0.7s linear infinite;
-  }
-`;
-
-const FlameVectorIcon: React.FC<{
-  size?: number;
-  color?: string;
-  rotation?: number;
-  scale?: number;
-  yOffset?: number;
-}> = ({ size = 16, color = '#1ea2b1', rotation = 0, scale = 1, yOffset = 0 }) => (
-  <svg
-    width={size}
-    height={size}
-    viewBox="0 0 24 24"
-    fill="none"
-    style={{
-      display: 'inline-block',
-      verticalAlign: 'middle',
-      transform: `translateY(${yOffset}px) rotate(${rotation}deg) scale(${scale})`,
-      transition: 'transform 0.06s linear',
-    }}
-  >
-    <path
-      d="M12.6 2.5C12.8 6.4 9.8 8.4 8.2 10.6C6.9 12.4 7.1 14.9 8.8 16.4C8.4 14.6 9.3 13 10.8 12C10.5 14.5 11.9 16.2 14.1 16.5C15.9 16.7 17.2 15.3 17.2 13.4C17.2 10.2 14.5 7.4 12.6 2.5Z"
-      fill={color}
-    />
-    <path
-      d="M12 21.5C16.1 21.5 19.2 18.6 19.2 14.6C19.2 10.1 15.3 6.2 12.4 2.5C12.5 5.9 10.3 8.1 8.6 10.3C6.6 12.8 6.5 16.7 8.9 19.2C9.8 20.1 10.9 20.7 12 21.5Z"
-      stroke={color}
-      strokeWidth={1.8}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  </svg>
-);
-
-const PumpVectorIcon: React.FC<{ size?: number; color?: string }> = ({
-  size = 20,
-  color = '#1ea2b1',
-}) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-    <rect x="4" y="4" width="10" height="16" rx="2" stroke={color} strokeWidth={2} />
-    <rect x="6.5" y="7" width="5" height="4" rx="1" fill={color} />
-    <path
-      d="M14 9H16.5C17.6 9 18.5 9.9 18.5 11V16.5C18.5 17.3 19.2 18 20 18C20.8 18 21.5 17.3 21.5 16.5V7.5L19 5"
-      stroke={color}
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  </svg>
-);
-
-const PatrolVectorIcon: React.FC<{ size?: number; color?: string }> = ({
-  size = 22,
-  color = '#1ea2b1',
-}) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-    <rect x="3" y="10" width="18" height="7" rx="2.5" stroke={color} strokeWidth={2} />
-    <path d="M6 10L8.5 6H15.5L18 10" stroke={color} strokeWidth={2} strokeLinejoin="round" />
-    <rect x="10" y="3.5" width="4" height="2.5" rx="1" fill={color} />
-    <circle cx="7.5" cy="17.5" r="2" fill={color} />
-    <circle cx="16.5" cy="17.5" r="2" fill={color} />
-  </svg>
-);
-
-const ClockLockVectorIcon: React.FC<{ size?: number; color?: string }> = ({
-  size = 20,
-  color = '#1ea2b1',
-}) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-    <circle cx="12" cy="12" r="8.5" stroke={color} strokeWidth={2} />
-    <path
-      d="M12 7.5V12L15.2 13.8"
-      stroke={color}
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  </svg>
-);
-
-const TrophyVectorIcon: React.FC<{ size?: number; color?: string }> = ({
-  size = 20,
-  color = '#1ea2b1',
-}) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-    <path
-      d="M7 4H17V10C17 12.8 14.8 15 12 15C9.2 15 7 12.8 7 10V4Z"
-      stroke={color}
-      strokeWidth={2}
-      strokeLinejoin="round"
-    />
-    <path d="M12 15V19M8 20H16" stroke={color} strokeWidth={2} strokeLinecap="round" />
-    <path d="M7 6H4.5C4.5 9 6 10.5 7 10.5" stroke={color} strokeWidth={2} strokeLinecap="round" />
-    <path d="M17 6H19.5C19.5 9 18 10.5 17 10.5" stroke={color} strokeWidth={2} strokeLinecap="round" />
-  </svg>
-);
-
-const SettingsGearIcon: React.FC<{ color?: string }> = ({ color = '#1ea2b1' }) => (
-  <svg width={18} height={18} viewBox="0 0 24 24" fill="none">
-    <circle cx="12" cy="12" r="3.2" stroke={color} strokeWidth={2} />
-    <path
-      d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"
-      stroke={color}
-      strokeWidth={1.8}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  </svg>
-);
-
-const CloseXIcon: React.FC = () => (
-  <svg width={16} height={16} viewBox="0 0 24 24" fill="none">
-    <path
-      d="M6 6L18 18M18 6L6 18"
-      stroke="#ffffff"
-      strokeWidth={2.2}
-      strokeLinecap="round"
-    />
-  </svg>
-);
 
 const DIRS = [
   { x: 0, y: -1, wall: 0, opp: 2 }, // 0: North
@@ -1235,6 +234,148 @@ const PLAYER_SPEED = 9.2;
 const COP_MOVE_INTERVAL = 1.05;
 const BOARDING_PAUSE_DURATION = 0.24;
 
+/* ============================================================
+   ANDROID HAPTICS & SOUND CONTROLLER
+   (Plug in expo-av Audio.Sound tracks inside playSound/setTrack)
+   ============================================================ */
+
+class MobileFeedbackEngine {
+  public sfxEnabled = true;
+  public musicEnabled = true;
+  public currentTrack: SoundTrackId | null = 'menu';
+  private onTrackChange?: (track: SoundTrackId | null) => void;
+
+  public setTrackChangeListener(cb?: (track: SoundTrackId | null) => void) {
+    this.onTrackChange = cb;
+  }
+
+  public lockTrackForLevel(screenState: ScreenState, lvl: number) {
+    let nextTrack: SoundTrackId | null = null;
+    if (screenState === 'start') {
+      nextTrack = 'menu';
+    } else if (screenState !== 'levelIntro') {
+      const safeLvl = Math.max(1, Math.floor(lvl || 1));
+      nextTrack =
+        safeLvl % 5 === 0
+          ? 'rush'
+          : LEVEL_RIDE_TRACKS[(safeLvl - 1) % LEVEL_RIDE_TRACKS.length];
+    }
+    if (this.currentTrack !== nextTrack) {
+      this.currentTrack = nextTrack;
+      this.onTrackChange?.(nextTrack);
+    }
+  }
+
+  public cycleTrack() {
+    const order: SoundTrackId[] = ['menu', ...LEVEL_RIDE_TRACKS, 'rush'];
+    const currIdx = this.currentTrack ? order.indexOf(this.currentTrack) : 0;
+    const nextTrack = order[(currIdx + 1) % order.length];
+    this.currentTrack = nextTrack;
+    this.onTrackChange?.(nextTrack);
+  }
+
+  public playMove() {
+    if (!this.sfxEnabled) return;
+    Haptics.selectionAsync().catch(() => {});
+  }
+
+  public playBlocked() {
+    if (!this.sfxEnabled) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+  }
+
+  public playPickup() {
+    if (!this.sfxEnabled) return;
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+  }
+
+  public playPoliceWoopWoop() {
+    if (!this.sfxEnabled) return;
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+  }
+
+  public playRefill() {
+    if (!this.sfxEnabled) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+  }
+
+  public playLowFuel() {
+    if (!this.sfxEnabled) return;
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+  }
+
+  public playRouteComplete() {
+    if (!this.sfxEnabled) return;
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+  }
+
+  public playClick() {
+    if (!this.sfxEnabled) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+  }
+}
+
+const feedbackEngine = new MobileFeedbackEngine();
+
+/* ============================================================
+   ASYNC STORAGE HELPERS
+   ============================================================ */
+
+async function loadSavedProgress(): Promise<SavedGameProgress | null> {
+  try {
+    const raw = await AsyncStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    return {
+      level: Math.max(1, Math.floor(Number(parsed.level) || 1)),
+      cash: Math.max(0, Math.floor(Number(parsed.cash) || 0)),
+      fuel: Math.max(10, Math.min(100, Math.round(Number(parsed.fuel) || 100))),
+      streak: Math.max(0, Math.floor(Number(parsed.streak) || 0)),
+      bestStreak: Math.max(0, Math.floor(Number(parsed.bestStreak) || 0)),
+      caughtCount: Math.max(0, Math.floor(Number(parsed.caughtCount) || 0)),
+      bribeCount: Math.max(0, Math.floor(Number(parsed.bribeCount) || 0)),
+      updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function saveProgressToStorage(
+  data: Omit<SavedGameProgress, 'updatedAt'>
+): Promise<SavedGameProgress> {
+  const payload: SavedGameProgress = {
+    ...data,
+    level: Math.max(1, Math.floor(data.level)),
+    cash: Math.max(0, Math.floor(data.cash)),
+    fuel: Math.max(0, Math.min(100, Math.round(data.fuel))),
+    streak: Math.max(0, Math.floor(data.streak)),
+    bestStreak: Math.max(0, Math.floor(data.bestStreak)),
+    caughtCount: Math.max(0, Math.floor(data.caughtCount)),
+    bribeCount: Math.max(0, Math.floor(data.bribeCount)),
+    updatedAt: new Date().toISOString(),
+  };
+  try {
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage error
+  }
+  return payload;
+}
+
+async function clearSavedProgress(): Promise<void> {
+  try {
+    await AsyncStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Ignore storage error
+  }
+}
+
+/* ============================================================
+   LEVEL CONFIG & MAZE PATHFINDING HELPERS
+   ============================================================ */
+
 function computeRushSeconds(gridSize: number, level: number): number {
   const base = gridSize <= 5 ? 22 : gridSize <= 7 ? 28 : gridSize <= 9 ? 34 : 40;
   const cycleBonus = Math.min(8, Math.floor(level / 5) * 2);
@@ -1259,7 +400,7 @@ function getLevelConfig(lvl: number): LevelConfig {
         titleHighlight: 'DRIVE.',
         sub: 'Pick up your first commuter waving at the stop and follow the route home.',
         bullets: [
-          'Swipe anywhere on the street (or tap D-pad / arrows) to drive the Quantum.',
+          'Tap a maze tile to drive there along the streets, or swipe / use the D-pad.',
           'Follow the #1EA2B1 dashed route to the commuter, then the rank flag.',
           'Your route progress and fare wallet save automatically.',
         ],
@@ -1381,10 +522,6 @@ function posKey(x: number, y: number): string {
   return `${x},${y}`;
 }
 
-/* ============================================================
-   PURE MAZE & PATHFINDING HELPERS
-   ============================================================ */
-
 function canMoveCell(
   maze: MazeCell[][],
   gridSize: number,
@@ -1451,27 +588,149 @@ function computeNextSegment(
 }
 
 /* ============================================================
-   PROMINENT FOCAL METRICS: LIQUID FUEL, BURNING STREAK & WALLET
+   CUSTOM VECTOR ICONS (REACT-NATIVE-SVG)
+   ============================================================ */
+
+const FlameVectorIcon: React.FC<{
+  size?: number;
+  color?: string;
+  rotation?: number;
+  scale?: number;
+  yOffset?: number;
+}> = ({ size = 16, color = '#1ea2b1', rotation = 0, scale = 1, yOffset = 0 }) => (
+  <View
+    style={{
+      transform: [
+        { translateY: yOffset },
+        { rotate: `${rotation}deg` },
+        { scale },
+      ],
+    }}
+  >
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M12.6 2.5C12.8 6.4 9.8 8.4 8.2 10.6C6.9 12.4 7.1 14.9 8.8 16.4C8.4 14.6 9.3 13 10.8 12C10.5 14.5 11.9 16.2 14.1 16.5C15.9 16.7 17.2 15.3 17.2 13.4C17.2 10.2 14.5 7.4 12.6 2.5Z"
+        fill={color}
+      />
+      <Path
+        d="M12 21.5C16.1 21.5 19.2 18.6 19.2 14.6C19.2 10.1 15.3 6.2 12.4 2.5C12.5 5.9 10.3 8.1 8.6 10.3C6.6 12.8 6.5 16.7 8.9 19.2C9.8 20.1 10.9 20.7 12 21.5Z"
+        stroke={color}
+        strokeWidth={1.8}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  </View>
+);
+
+const PumpVectorIcon: React.FC<{ size?: number; color?: string }> = ({
+  size = 24,
+  color = '#1ea2b1',
+}) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Rect x={4} y={4} width={10} height={16} rx={2} stroke={color} strokeWidth={2} />
+    <Rect x={6.5} y={7} width={5} height={4} rx={1} fill={color} />
+    <Path
+      d="M14 9H16.5C17.6 9 18.5 9.9 18.5 11V16.5C18.5 17.3 19.2 18 20 18C20.8 18 21.5 17.3 21.5 16.5V7.5L19 5"
+      stroke={color}
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </Svg>
+);
+
+const PatrolVectorIcon: React.FC<{ size?: number; color?: string }> = ({
+  size = 26,
+  color = '#1ea2b1',
+}) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Rect x={3} y={10} width={18} height={7} rx={2.5} stroke={color} strokeWidth={2} />
+    <Path d="M6 10L8.5 6H15.5L18 10" stroke={color} strokeWidth={2} strokeLinejoin="round" />
+    <Rect x={10} y={3.5} width={4} height={2.5} rx={1} fill={color} />
+    <Circle cx={7.5} cy={17.5} r={2} fill={color} />
+    <Circle cx={16.5} cy={17.5} r={2} fill={color} />
+  </Svg>
+);
+
+const ClockLockVectorIcon: React.FC<{ size?: number; color?: string }> = ({
+  size = 24,
+  color = '#1ea2b1',
+}) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Circle cx={12} cy={12} r={8.5} stroke={color} strokeWidth={2} />
+    <Path
+      d="M12 7.5V12L15.2 13.8"
+      stroke={color}
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </Svg>
+);
+
+const TrophyVectorIcon: React.FC<{ size?: number; color?: string }> = ({
+  size = 15,
+  color = '#000000',
+}) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path
+      d="M7 4H17V10C17 12.8 14.8 15 12 15C9.2 15 7 12.8 7 10V4Z"
+      stroke={color}
+      strokeWidth={2.2}
+      strokeLinejoin="round"
+    />
+    <Path d="M12 15V19M8 20H16" stroke={color} strokeWidth={2.2} strokeLinecap="round" />
+    <Path d="M7 6H4.5C4.5 9 6 10.5 7 10.5" stroke={color} strokeWidth={2.2} strokeLinecap="round" />
+    <Path d="M17 6H19.5C19.5 9 18 10.5 17 10.5" stroke={color} strokeWidth={2.2} strokeLinecap="round" />
+  </Svg>
+);
+
+const SettingsGearIcon: React.FC<{ color?: string }> = ({ color = '#1ea2b1' }) => (
+  <Svg width={17} height={17} viewBox="0 0 24 24" fill="none">
+    <Circle cx={12} cy={12} r={3.2} stroke={color} strokeWidth={2} />
+    <Path
+      d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"
+      stroke={color}
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </Svg>
+);
+
+const CloseXIcon: React.FC = () => (
+  <Svg width={15} height={15} viewBox="0 0 24 24" fill="none">
+    <Path
+      d="M6 6L18 18M18 6L6 18"
+      stroke="#ffffff"
+      strokeWidth={2.2}
+      strokeLinecap="round"
+    />
+  </Svg>
+);
+
+/* ============================================================
+   FOCAL METRICS: LIQUID FUEL & BURNING STREAK
    ============================================================ */
 
 const LiquidFuelChip: React.FC<{ fuel: number; clock: number }> = ({ fuel, clock }) => {
   const clamped = Math.max(0, Math.min(100, fuel));
   const isCritical = clamped <= 20;
   const isLow = clamped <= 40 && !isCritical;
-
   const liquidColor = isCritical ? '#ff6b72' : isLow ? '#f59e0b' : '#1ea2b1';
-  const waveShift = Math.sin(clock * 4.5) * 4;
-  const waveTilt = Math.cos(clock * 3.4) * 2.5;
+  const waveShift = Math.sin(clock * 4.5) * 3;
 
   return (
-    <div
-      style={{
-        ...styles.heroMetricCard,
-        ...styles.liquidFuelCard,
-        borderColor: isCritical ? '#ff6b72' : isLow ? '#f59e0b' : '#1ea2b1',
-      }}
+    <View
+      style={[
+        styles.heroMetricCard,
+        styles.liquidFuelCard,
+        { borderColor: liquidColor },
+      ]}
     >
-      <div
+      <View
+        pointerEvents="none"
         style={{
           position: 'absolute',
           left: 0,
@@ -1480,42 +739,38 @@ const LiquidFuelChip: React.FC<{ fuel: number; clock: number }> = ({ fuel, clock
           height: `${clamped}%`,
           backgroundColor: liquidColor,
           opacity: 0.25,
-          transition: 'height 0.28s cubic-bezier(0.22, 1, 0.36, 1)',
-          pointerEvents: 'none',
         }}
       >
-        <svg
+        <Svg
           viewBox="0 0 120 14"
           preserveAspectRatio="none"
           style={{
             position: 'absolute',
-            top: -6,
-            left: '-6%',
-            width: '112%',
-            height: 9,
-            transform: `translateX(${waveShift}px) rotate(${waveTilt * 0.35}deg)`,
+            top: -5,
+            left: -4,
+            right: -4,
+            height: 8,
+            transform: [{ translateX: waveShift }],
           }}
         >
-          <path
+          <Path
             d="M0,7 Q15,1 30,7 T60,7 T90,7 T120,7 L120,14 L0,14 Z"
             fill={liquidColor}
-            fillOpacity={0.82}
+            fillOpacity={0.85}
           />
-        </svg>
-      </div>
+        </Svg>
+      </View>
 
-      <span style={{ ...styles.heroMetricLabel, position: 'relative', zIndex: 1 }}>FUEL</span>
-      <span
-        style={{
-          ...styles.heroMetricValue,
-          position: 'relative',
-          zIndex: 1,
-          color: isCritical ? '#ff858b' : isLow ? '#fbbf24' : '#ffffff',
-        }}
+      <Text style={styles.heroMetricLabel}>FUEL</Text>
+      <Text
+        style={[
+          styles.heroMetricValue,
+          { color: isCritical ? '#ff858b' : isLow ? '#fbbf24' : '#ffffff' },
+        ]}
       >
         {clamped}%
-      </span>
-    </div>
+      </Text>
+    </View>
   );
 };
 
@@ -1527,59 +782,57 @@ const BurningStreakChip: React.FC<{
   const intensity = Math.min(1, Math.max(0, (streak - 1) / 5));
   const isBurning = streak >= 2;
   const pulseScale = isBurning
-    ? 1 + Math.sin(clock * (7 + intensity * 7)) * (0.025 + intensity * 0.035)
+    ? 1 + Math.sin(clock * (7 + intensity * 7)) * (0.02 + intensity * 0.03)
     : 1;
   const flameFlicker = isBurning
     ? Math.sin(clock * (11 + intensity * 8)) * (8 + intensity * 12)
     : 0;
-  const flameScale = isBurning ? 1 + Math.abs(Math.cos(clock * 9)) * (0.14 + intensity * 0.18) : 1;
+  const flameScale = isBurning
+    ? 1 + Math.abs(Math.cos(clock * 9)) * (0.14 + intensity * 0.18)
+    : 1;
 
   return (
-    <div
-      style={{
-        ...styles.heroMetricCard,
-        ...(isBurning ? styles.streakFireActive : {}),
-        boxShadow: isBurning
-          ? `0 0 ${12 + intensity * 14}px rgba(30, 162, 177, ${0.28 + intensity * 0.35})`
-          : 'none',
-        transform: `scale(${popping ? pulseScale * 1.12 : pulseScale})`,
-      }}
+    <View
+      style={[
+        styles.heroMetricCard,
+        isBurning && styles.streakFireActive,
+        {
+          transform: [{ scale: popping ? pulseScale * 1.1 : pulseScale }],
+        },
+      ]}
     >
-      <span style={{ ...styles.heroMetricLabel, position: 'relative', zIndex: 1 }}>
+      <Text style={styles.heroMetricLabel}>
         {streak >= 4 ? 'BLAZING' : isBurning ? 'BURNING' : 'STREAK'}
-      </span>
-      <span
-        style={{
-          ...styles.heroMetricValue,
-          position: 'relative',
-          zIndex: 1,
-          display: 'inline-flex',
-          alignItems: 'center',
-          gap: 5,
-          color: streak >= 3 ? '#fde047' : isBurning ? '#67e8f9' : '#ffffff',
-        }}
-      >
+      </Text>
+      <View style={styles.streakValueRow}>
         <FlameVectorIcon
-          size={17}
+          size={16}
           color={streak >= 3 ? '#fde047' : isBurning ? '#1ea2b1' : '#777777'}
           rotation={flameFlicker}
           scale={flameScale}
           yOffset={isBurning ? -Math.abs(Math.sin(clock * 10)) * 1.5 : 0}
         />
-        <span>{streak}</span>
-      </span>
-    </div>
+        <Text
+          style={[
+            styles.heroMetricValue,
+            { color: streak >= 3 ? '#fde047' : isBurning ? '#67e8f9' : '#ffffff' },
+          ]}
+        >
+          {streak}
+        </Text>
+      </View>
+    </View>
   );
 };
 
 /* ============================================================
-   VECTOR SVG RENDERERS
+   SVG BOARD ENTITIES
    ============================================================ */
 
 const GrassTileSvg: React.FC<{ px: number; py: number; s: number; seed: number }> = React.memo(
   ({ px, py, s, seed }) => (
-    <g>
-      <rect
+    <G>
+      <Rect
         x={px + 1}
         y={py + 1}
         width={s - 2}
@@ -1589,12 +842,12 @@ const GrassTileSvg: React.FC<{ px: number; py: number; s: number; seed: number }
         stroke="#1e3d37"
         strokeWidth={1}
       />
-      <circle cx={px + s * 0.28} cy={py + s * 0.3} r={s * 0.13} fill="#1ea2b1" fillOpacity={0.22} />
-      <circle cx={px + s * 0.72} cy={py + s * 0.7} r={s * 0.15} fill="#1ea2b1" fillOpacity={0.16} />
+      <Circle cx={px + s * 0.28} cy={py + s * 0.3} r={s * 0.13} fill="#1ea2b1" fillOpacity={0.22} />
+      <Circle cx={px + s * 0.72} cy={py + s * 0.7} r={s * 0.15} fill="#1ea2b1" fillOpacity={0.16} />
       {seed > 0.45 && (
-        <circle cx={px + s * 0.3} cy={py + s * 0.78} r={s * 0.04} fill="#1ea2b1" fillOpacity={0.55} />
+        <Circle cx={px + s * 0.3} cy={py + s * 0.78} r={s * 0.04} fill="#1ea2b1" fillOpacity={0.55} />
       )}
-    </g>
+    </G>
   )
 );
 
@@ -1609,18 +862,17 @@ const SABuildingSvg: React.FC<{
   const y = py + pad;
   const w = s - pad * 2;
   const h = s - pad * 2;
-  const stroke = '#222222';
   const lw = Math.max(1.1, s * 0.026);
 
   return (
-    <g>
-      <rect x={x} y={y} width={w} height={h} rx={6} fill="#111111" stroke={stroke} strokeWidth={lw} />
+    <G>
+      <Rect x={x} y={y} width={w} height={h} rx={6} fill="#111111" stroke="#222222" strokeWidth={lw} />
       {typeId === 'spaza' && (
-        <g>
+        <G>
           {['#1ea2b1', '#147a86', '#26c2d4', '#1ea2b1', '#0f5c66'].map((col, idx) => {
             const sw = (w * 0.84) / 5;
             return (
-              <rect
+              <Rect
                 key={idx}
                 x={x + w * 0.08 + idx * sw}
                 y={y + h * 0.68}
@@ -1630,16 +882,16 @@ const SABuildingSvg: React.FC<{
               />
             );
           })}
-        </g>
+        </G>
       )}
       {typeId === 'bokaap' && (
-        <g>
-          <rect x={x + 2} y={y + 2} width={w * 0.46} height={h - 4} rx={3} fill="#162e32" />
-          <rect x={x + w * 0.5} y={y + 2} width={w * 0.46} height={h - 4} rx={3} fill="#1a1a1f" />
-        </g>
+        <G>
+          <Rect x={x + 2} y={y + 2} width={w * 0.46} height={h - 4} rx={3} fill="#162e32" />
+          <Rect x={x + w * 0.5} y={y + 2} width={w * 0.46} height={h - 4} rx={3} fill="#1a1a1f" />
+        </G>
       )}
       {typeId === 'solar_house' && (
-        <rect
+        <Rect
           x={x + w * 0.46}
           y={y + h * 0.22}
           width={w * 0.36}
@@ -1653,7 +905,7 @@ const SABuildingSvg: React.FC<{
         />
       )}
       {typeId !== 'spaza' && typeId !== 'bokaap' && typeId !== 'solar_house' && (
-        <rect
+        <Rect
           x={x + w * 0.22}
           y={y + h * 0.26}
           width={w * 0.56}
@@ -1662,7 +914,7 @@ const SABuildingSvg: React.FC<{
           fill="#1a1a1a"
         />
       )}
-    </g>
+    </G>
   );
 });
 
@@ -1682,17 +934,17 @@ const QuantumTaxiSvg: React.FC<{
   const bob = isMoving ? Math.sin(clock * 28) * 1.2 : Math.sin(clock * 5) * 0.4;
 
   return (
-    <g transform={`translate(${cx}, ${cy + bob}) rotate(${deg})`}>
+    <G transform={`translate(${cx}, ${cy + bob}) rotate(${deg})`}>
       {isMoving && (
-        <circle
+        <Circle
           cx={-w * 0.56 - puffPhase * size * 0.28}
           cy={h * 0.18}
           r={size * (0.06 + puffPhase * 0.08)}
-          fill="rgba(30, 162, 177, 0.45)"
-          opacity={1 - puffPhase}
+          fill="#1ea2b1"
+          fillOpacity={(1 - puffPhase) * 0.45}
         />
       )}
-      <rect
+      <Rect
         x={-w * 0.48}
         y={-h * 0.46}
         width={w * 0.96}
@@ -1702,10 +954,10 @@ const QuantumTaxiSvg: React.FC<{
         stroke="#1ea2b1"
         strokeWidth={lw}
       />
-      <rect x={-w * 0.4} y={-h * 0.44} width={w * 0.64} height={h * 0.11} fill="#1ea2b1" />
-      <rect x={-w * 0.4} y={h * 0.33} width={w * 0.64} height={h * 0.11} fill="#1ea2b1" />
-      <rect x={w * 0.18} y={-h * 0.34} width={w * 0.2} height={h * 0.68} rx={3} fill="#222222" />
-      <rect
+      <Rect x={-w * 0.4} y={-h * 0.44} width={w * 0.64} height={h * 0.11} fill="#1ea2b1" />
+      <Rect x={-w * 0.4} y={h * 0.33} width={w * 0.64} height={h * 0.11} fill="#1ea2b1" />
+      <Rect x={w * 0.18} y={-h * 0.34} width={w * 0.2} height={h * 0.68} rx={3} fill="#222222" />
+      <Rect
         x={w * 0.02}
         y={-h * 0.14}
         width={w * 0.1}
@@ -1713,7 +965,7 @@ const QuantumTaxiSvg: React.FC<{
         rx={2}
         fill="#1ea2b1"
       />
-    </g>
+    </G>
   );
 };
 
@@ -1731,8 +983,8 @@ const PoliceVanSvg: React.FC<{
   const sirenPhase = Math.floor(clock * 7) % 2 === 0;
 
   return (
-    <g transform={`translate(${cx}, ${cy}) rotate(${deg})`}>
-      <rect
+    <G transform={`translate(${cx}, ${cy}) rotate(${deg})`}>
+      <Rect
         x={-w * 0.48}
         y={-h * 0.45}
         width={w * 0.96}
@@ -1742,23 +994,23 @@ const PoliceVanSvg: React.FC<{
         stroke="#000000"
         strokeWidth={lw}
       />
-      <rect x={-w * 0.42} y={-h * 0.44} width={w * 0.72} height={h * 0.08} fill="#1e40af" />
-      <rect x={-w * 0.42} y={h * 0.36} width={w * 0.72} height={h * 0.08} fill="#1e40af" />
-      <rect
+      <Rect x={-w * 0.42} y={-h * 0.44} width={w * 0.72} height={h * 0.08} fill="#1e40af" />
+      <Rect x={-w * 0.42} y={h * 0.36} width={w * 0.72} height={h * 0.08} fill="#1e40af" />
+      <Rect
         x={-w * 0.04}
         y={-h * 0.26}
         width={w * 0.1}
         height={h * 0.24}
         fill={sirenPhase ? '#ff5d62' : '#4d9bff'}
       />
-      <rect
+      <Rect
         x={-w * 0.04}
         y={0}
         width={w * 0.1}
         height={h * 0.24}
         fill={sirenPhase ? '#4d9bff' : '#ff5d62'}
       />
-    </g>
+    </G>
   );
 };
 
@@ -1776,9 +1028,9 @@ const CommuterStopSvg: React.FC<{
   const waveDeg = -25 + Math.sin(clock * 8 + roleIndex) * 24;
 
   return (
-    <g>
-      <g transform={`translate(${cx}, ${cy - s * 0.18})`}>
-        <rect
+    <G>
+      <G transform={`translate(${cx}, ${cy - s * 0.18})`}>
+        <Rect
           x={-sw / 2}
           y={-sh / 2}
           width={sw}
@@ -1788,19 +1040,18 @@ const CommuterStopSvg: React.FC<{
           stroke="#000000"
           strokeWidth={lw}
         />
-      </g>
-      <g transform={`translate(${cx + s * 0.08}, ${cy + s * 0.06 - gentleHop})`}>
-        <ellipse
+      </G>
+      <G transform={`translate(${cx + s * 0.08}, ${cy + s * 0.06 - gentleHop})`}>
+        <Circle
           cx={0}
           cy={s * 0.03}
-          rx={s * 0.15}
-          ry={s * 0.1}
+          r={s * 0.12}
           fill="#1ea2b1"
           stroke="#000000"
           strokeWidth={lw}
         />
-        <g transform={`translate(${s * 0.14}, ${-s * 0.02}) rotate(${waveDeg})`}>
-          <rect
+        <G transform={`translate(${s * 0.14}, ${-s * 0.02}) rotate(${waveDeg})`}>
+          <Rect
             x={0}
             y={-s * 0.16}
             width={s * 0.06}
@@ -1810,10 +1061,10 @@ const CommuterStopSvg: React.FC<{
             stroke="#000000"
             strokeWidth={lw}
           />
-        </g>
-        <circle cx={0} cy={-s * 0.08} r={s * 0.11} fill="#8d5b3c" stroke="#000000" strokeWidth={lw} />
-      </g>
-      <text
+        </G>
+        <Circle cx={0} cy={-s * 0.08} r={s * 0.11} fill="#8d5b3c" stroke="#000000" strokeWidth={lw} />
+      </G>
+      <SvgText
         x={cx}
         y={cy - s * 0.36}
         fill="#1ea2b1"
@@ -1822,8 +1073,8 @@ const CommuterStopSvg: React.FC<{
         textAnchor="middle"
       >
         +R20
-      </text>
-    </g>
+      </SvgText>
+    </G>
   );
 };
 
@@ -1839,8 +1090,8 @@ const FuelStationSvg: React.FC<{
   const pulse = Math.floor(clock * 3) % 2 === 1;
 
   return (
-    <g transform={`translate(${cx}, ${cy})`}>
-      <rect
+    <G transform={`translate(${cx}, ${cy})`}>
+      <Rect
         x={-w / 2}
         y={-h / 2}
         width={w}
@@ -1850,7 +1101,7 @@ const FuelStationSvg: React.FC<{
         stroke="#1ea2b1"
         strokeWidth={pulse ? lw * 1.3 : lw}
       />
-      <line
+      <Line
         x1={-w * 0.16}
         y1={-h * 0.22}
         x2={w * 0.16}
@@ -1859,7 +1110,7 @@ const FuelStationSvg: React.FC<{
         strokeWidth={Math.max(1.8, s * 0.04)}
         strokeLinecap="round"
       />
-      <line
+      <Line
         x1={0}
         y1={-h * 0.38}
         x2={0}
@@ -1868,7 +1119,7 @@ const FuelStationSvg: React.FC<{
         strokeWidth={Math.max(1.8, s * 0.04)}
         strokeLinecap="round"
       />
-      <text
+      <SvgText
         x={0}
         y={s * 0.17}
         fill="#ffffff"
@@ -1877,26 +1128,25 @@ const FuelStationSvg: React.FC<{
         textAnchor="middle"
       >
         GAS
-      </text>
-    </g>
+      </SvgText>
+    </G>
   );
 };
 
 /* ============================================================
-   MAIN COMPONENT — FRAMELESS APP CANVAS + SETTINGS MODAL
+   MAIN ANDROID SCREEN COMPONENT
    ============================================================ */
 
-export default function App() {
-  const initialSave = useRef<SavedGameProgress | null>(loadSavedProgress());
-
-  const [savedProgress, setSavedProgress] = useState<SavedGameProgress | null>(initialSave.current);
+export default function UthuthoRouteRunnerScreen() {
+  const navigation = useNavigation();
+  const [savedProgress, setSavedProgress] = useState<SavedGameProgress | null>(null);
   const [screen, setScreen] = useState<ScreenState>('start');
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
-  const [level, setLevel] = useState<number>(initialSave.current?.level ?? 1);
-  const [fuel, setFuel] = useState<number>(initialSave.current?.fuel ?? 100);
-  const [cash, setCash] = useState<number>(initialSave.current?.cash ?? 0);
-  const [streak, setStreak] = useState<number>(initialSave.current?.streak ?? 0);
-  const [bestStreak, setBestStreak] = useState<number>(initialSave.current?.bestStreak ?? 0);
+  const [level, setLevel] = useState<number>(1);
+  const [fuel, setFuel] = useState<number>(100);
+  const [cash, setCash] = useState<number>(0);
+  const [streak, setStreak] = useState<number>(0);
+  const [bestStreak, setBestStreak] = useState<number>(0);
   const [rushTimeLeft, setRushTimeLeft] = useState<number>(0);
   const [isRushActive, setIsRushActive] = useState<boolean>(false);
   const [sfxOn, setSfxOn] = useState<boolean>(true);
@@ -1906,7 +1156,7 @@ export default function App() {
   const [adLoadingAction, setAdLoadingAction] = useState<AdAction | null>(null);
   const [streakPopping, setStreakPopping] = useState<boolean>(false);
   const [patrolQuote, setPatrolQuote] = useState<PatrolDialogue>(PATROL_LINES[0]);
-  const pendingAdRewardRef = useRef<(() => void) | null>(null);
+
   const [routeBreakdown, setRouteBreakdown] = useState<RouteBreakdown>({
     baseFares: 0,
     streakBonuses: 0,
@@ -1917,60 +1167,54 @@ export default function App() {
     pickupsCount: 0,
     peakStreak: 0,
   });
-  const [boardDim, setBoardDim] = useState<{ width: number; height: number }>({
-    width: 380,
-    height: 380,
-  });
 
-  const [, setRenderTick] = useState<number>(0);
-  const boardRef = useRef<HTMLDivElement | null>(null);
-  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const overlayScale = useRef(new Animated.Value(0.95)).current;
+
+  useFocusEffect(
+    useCallback(() => {
+      const drawerNavigation = navigation.getParent();
+      drawerNavigation?.setOptions({ swipeEnabled: false });
+      return () => drawerNavigation?.setOptions({ swipeEnabled: true });
+    }, [navigation])
+  );
 
   useEffect(() => {
-    soundEngine.setTrackChangeListener((t) => setActiveTrack(t));
-    return () => soundEngine.setTrackChangeListener(undefined);
+    Animated.spring(overlayScale, {
+      toValue: 1,
+      friction: 7,
+      tension: 110,
+      useNativeDriver: true,
+    }).start();
+  }, [screen, settingsOpen, overlayScale]);
+
+  useEffect(() => {
+    feedbackEngine.setTrackChangeListener((t) => setActiveTrack(t));
+    return () => feedbackEngine.setTrackChangeListener(undefined);
   }, []);
 
   useEffect(() => {
-    soundEngine.sfxEnabled = sfxOn;
+    feedbackEngine.sfxEnabled = sfxOn;
   }, [sfxOn]);
 
   useEffect(() => {
-    soundEngine.setMusicEnabled(musicOn);
+    feedbackEngine.musicEnabled = musicOn;
   }, [musicOn]);
 
   useEffect(() => {
-    soundEngine.lockTrackForLevel(screen, level);
+    feedbackEngine.lockTrackForLevel(screen, level);
   }, [screen, level]);
 
+  // Handle Android Hardware Back Button cleanly
   useEffect(() => {
-    if (window.initializeAndOpenPlayer) return;
-
-    const existingScript = document.getElementById(APPLIXIR_SCRIPT_ID) as HTMLScriptElement | null;
-    const script = existingScript ?? document.createElement('script');
-    const handleLoad = () => {
-      if (!window.initializeAndOpenPlayer) {
-        console.error('Applixir ad script loaded without its player function.');
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (settingsOpen) {
+        setSettingsOpen(false);
+        return true;
       }
-    };
-    const handleError = () => {
-      console.error('Failed to load the Applixir ad script.');
-    };
-
-    script.addEventListener('load', handleLoad);
-    script.addEventListener('error', handleError);
-    if (!existingScript) {
-      script.id = APPLIXIR_SCRIPT_ID;
-      script.src = 'https://cdn.applixir.com/applixir.app.v6.1.0.js';
-      script.async = true;
-      document.head.appendChild(script);
-    }
-
-    return () => {
-      script.removeEventListener('load', handleLoad);
-      script.removeEventListener('error', handleError);
-    };
-  }, []);
+      return false;
+    });
+    return () => sub.remove();
+  }, [settingsOpen]);
 
   const simRef = useRef({
     gridSize: 5,
@@ -1991,13 +1235,13 @@ export default function App() {
     started: false,
     ended: false,
     steps: 0,
-    level: initialSave.current?.level ?? 1,
-    fuel: initialSave.current?.fuel ?? 100,
-    cash: initialSave.current?.cash ?? 0,
-    streak: initialSave.current?.streak ?? 0,
-    bestStreak: initialSave.current?.bestStreak ?? 0,
-    caughtCount: initialSave.current?.caughtCount ?? 0,
-    bribeCount: initialSave.current?.bribeCount ?? 0,
+    level: 1,
+    fuel: 100,
+    cash: 0,
+    streak: 0,
+    bestStreak: 0,
+    caughtCount: 0,
+    bribeCount: 0,
     bribedCopIndex: -1,
     adUsedForBribe: false,
     adUsedForFuel: false,
@@ -2019,9 +1263,34 @@ export default function App() {
     clock: 0,
   });
 
+  // Load saved AsyncStorage progress on mount
+  useEffect(() => {
+    let mounted = true;
+    loadSavedProgress().then((saved) => {
+      if (!mounted || !saved) return;
+      setSavedProgress(saved);
+      const s = simRef.current;
+      s.level = saved.level;
+      s.cash = saved.cash;
+      s.fuel = saved.fuel;
+      s.streak = saved.streak;
+      s.bestStreak = saved.bestStreak;
+      s.caughtCount = saved.caughtCount;
+      s.bribeCount = saved.bribeCount;
+      setLevel(saved.level);
+      setCash(saved.cash);
+      setFuel(saved.fuel);
+      setStreak(saved.streak);
+      setBestStreak(saved.bestStreak);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
   const persistCurrentState = useCallback((overrideLevel?: number) => {
     const s = simRef.current;
-    const saved = saveProgressToStorage({
+    saveProgressToStorage({
       level: overrideLevel ?? s.level,
       cash: s.cash,
       fuel: s.fuel,
@@ -2029,8 +1298,9 @@ export default function App() {
       bestStreak: s.bestStreak,
       caughtCount: s.caughtCount,
       bribeCount: s.bribeCount,
+    }).then((saved) => {
+      setSavedProgress(saved);
     });
-    setSavedProgress(saved);
   }, []);
 
   const triggerStreakPop = useCallback(() => {
@@ -2075,10 +1345,9 @@ export default function App() {
   const generateMazeLevel = useCallback(
     (targetLevel: number, resetRunStats: boolean) => {
       const s = simRef.current;
-      const rawLevel = typeof targetLevel === 'number' && Number.isFinite(targetLevel) ? targetLevel : 1;
-      const safeLevel = Math.max(1, Math.floor(rawLevel));
+      const safeLevel = Math.max(1, Math.floor(targetLevel || 1));
       const config = getLevelConfig(safeLevel);
-      const gs = Math.max(3, Math.floor(config?.gridSize || 5));
+      const gs = Math.max(3, Math.floor(config.gridSize || 5));
       s.gridSize = gs;
       s.level = safeLevel;
       s.rushMode = config.isRushMode;
@@ -2125,8 +1394,7 @@ export default function App() {
             ny >= 0 &&
             nx < gs &&
             ny < gs &&
-            maze[ny] &&
-            maze[ny][nx] &&
+            maze[ny]?.[nx] &&
             !maze[ny][nx].visited
           );
         });
@@ -2135,14 +1403,10 @@ export default function App() {
           const d = options[Math.floor(Math.random() * options.length)];
           const nx = curr.x + d.x;
           const ny = curr.y + d.y;
-          if (maze[curr.y]?.[curr.x] && maze[ny]?.[nx]) {
-            maze[curr.y][curr.x].walls[d.wall] = false;
-            maze[ny][nx].walls[d.opp] = false;
-            maze[ny][nx].visited = true;
-            stack.push({ x: nx, y: ny });
-          } else {
-            stack.pop();
-          }
+          maze[curr.y][curr.x].walls[d.wall] = false;
+          maze[ny][nx].walls[d.opp] = false;
+          maze[ny][nx].visited = true;
+          stack.push({ x: nx, y: ny });
         } else {
           stack.pop();
         }
@@ -2175,16 +1439,12 @@ export default function App() {
 
       if (route.length === 0) {
         for (let x = 0; x < gs - 1; x++) {
-          if (maze[0]?.[x] && maze[0]?.[x + 1]) {
-            maze[0][x].walls[1] = false;
-            maze[0][x + 1].walls[3] = false;
-          }
+          maze[0][x].walls[1] = false;
+          maze[0][x + 1].walls[3] = false;
         }
         for (let y = 0; y < gs - 1; y++) {
-          if (maze[y]?.[gs - 1] && maze[y + 1]?.[gs - 1]) {
-            maze[y][gs - 1].walls[2] = false;
-            maze[y + 1][gs - 1].walls[0] = false;
-          }
+          maze[y][gs - 1].walls[2] = false;
+          maze[y + 1][gs - 1].walls[0] = false;
         }
         route = findShortestPath(maze, gs, start, finish);
       }
@@ -2292,61 +1552,13 @@ export default function App() {
 
       syncHudFromRef();
       persistCurrentState(safeLevel);
-      soundEngine.lockTrackForLevel('levelIntro', safeLevel);
+      feedbackEngine.lockTrackForLevel('levelIntro', safeLevel);
       setScreen('levelIntro');
-      setRenderTick((t) => t + 1);
     },
     [persistCurrentState, syncHudFromRef]
   );
 
-  const handleFullReset = useCallback(() => {
-    soundEngine.unlockAndSync(false);
-    soundEngine.playClick();
-    const confirmed =
-      typeof window === 'undefined'
-        ? true
-        : window.confirm('Reset saved route progress and fare wallet back to Route 01 (R0)?');
-    if (!confirmed) return;
-
-    setSettingsOpen(false);
-    clearSavedProgress();
-    setSavedProgress(null);
-
-    const s = simRef.current;
-    s.level = 1;
-    s.cash = 0;
-    s.fuel = 100;
-    s.streak = 0;
-    s.bestStreak = 0;
-    s.caughtCount = 0;
-    s.bribeCount = 0;
-    s.rushMode = false;
-    s.rushTimeRemaining = 0;
-    s.started = false;
-    s.ended = false;
-
-    syncHudFromRef();
-    generateMazeLevel(1, true);
-  }, [generateMazeLevel, syncHudFromRef]);
-
-  useEffect(() => {
-    const updateSize = () => {
-      if (!boardRef.current) return;
-      const rect = boardRef.current.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        setBoardDim({ width: rect.width, height: rect.height });
-      }
-    };
-    updateSize();
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateSize) : null;
-    if (ro && boardRef.current) ro.observe(boardRef.current);
-    window.addEventListener('resize', updateSize);
-    return () => {
-      ro?.disconnect();
-      window.removeEventListener('resize', updateSize);
-    };
-  }, []);
-
+  // Initialize decorative start background blocks
   useEffect(() => {
     const s = simRef.current;
     const gs = 5;
@@ -2369,8 +1581,43 @@ export default function App() {
       }
     }
     s.buildings = bldgs;
-    setRenderTick((t) => t + 1);
   }, []);
+
+  const handleFullReset = useCallback(() => {
+    feedbackEngine.playClick();
+    Alert.alert(
+      'Reset Route Progress',
+      'Reset saved route progress and fare wallet back to Route 01 (R0)?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Reset',
+          style: 'destructive',
+          onPress: async () => {
+            setSettingsOpen(false);
+            await clearSavedProgress();
+            setSavedProgress(null);
+
+            const s = simRef.current;
+            s.level = 1;
+            s.cash = 0;
+            s.fuel = 100;
+            s.streak = 0;
+            s.bestStreak = 0;
+            s.caughtCount = 0;
+            s.bribeCount = 0;
+            s.rushMode = false;
+            s.rushTimeRemaining = 0;
+            s.started = false;
+            s.ended = false;
+
+            syncHudFromRef();
+            generateMazeLevel(1, true);
+          },
+        },
+      ]
+    );
+  }, [generateMazeLevel, syncHudFromRef]);
 
   /* ============================================================
      MOVEMENT, PICKUPS & PATROL / RUSH TIMER COLLISIONS
@@ -2384,8 +1631,7 @@ export default function App() {
     s.isTaxiMoving = false;
     s.rushTimeRemaining = 0;
     s.streak = 0;
-    soundEngine.setCruising(false);
-    soundEngine.playLowFuel();
+    feedbackEngine.playLowFuel();
     syncHudFromRef();
     persistCurrentState();
     setScreen('outOfTime');
@@ -2405,8 +1651,7 @@ export default function App() {
       s.isTaxiMoving = false;
       s.bribedCopIndex = copIdx;
       s.streak = 0;
-      soundEngine.setCruising(false);
-      soundEngine.playPoliceWoopWoop();
+      feedbackEngine.playPoliceWoopWoop();
       syncHudFromRef();
       persistCurrentState();
       setScreen('busted');
@@ -2417,16 +1662,14 @@ export default function App() {
   const movePlayer = useCallback(
     (dirIdx: number) => {
       const s = simRef.current;
-      soundEngine.unlockAndSync(s.started && !s.ended);
       if (!s.started || s.ended || adBannerText || settingsOpen) return;
       if (s.boardingPause > 0) return;
       if (!canMoveCell(s.maze, s.gridSize, s.player.x, s.player.y, dirIdx)) {
-        soundEngine.playBlocked();
+        feedbackEngine.playBlocked();
         return;
       }
 
-      soundEngine.playMove();
-      soundEngine.setCruising(true);
+      feedbackEngine.playMove();
       s.fuel = Math.max(0, s.fuel - 1);
       s.routeFuelSpent += 1;
 
@@ -2434,8 +1677,7 @@ export default function App() {
         s.started = false;
         s.ended = true;
         s.isTaxiMoving = false;
-        soundEngine.setCruising(false);
-        soundEngine.playLowFuel();
+        feedbackEngine.playLowFuel();
         syncHudFromRef();
         persistCurrentState();
         setScreen('outOfFuel');
@@ -2474,19 +1716,18 @@ export default function App() {
             s.routeStreakBonuses += bonus;
             const total = PASSENGER_REWARD + bonus;
             s.cash += total;
-            soundEngine.playPickup(s.streak);
+            feedbackEngine.playPickup();
 
             if (bonus > 0) {
               addPopup(`+R${total} x${s.streak}`, s.player.x, s.player.y, '#1ea2b1');
-              triggerStreakPop();
             } else {
               addPopup(`${roleName} +R${total}`, s.player.x, s.player.y, '#1ea2b1');
-              triggerStreakPop();
             }
+            triggerStreakPop();
           } else {
             s.cash += PASSENGER_REWARD;
             s.streak = 0;
-            soundEngine.playPickup(1);
+            feedbackEngine.playPickup();
             addPopup(`${roleName} +R${PASSENGER_REWARD}`, s.player.x, s.player.y, '#1ea2b1');
           }
 
@@ -2505,8 +1746,7 @@ export default function App() {
         s.started = false;
         s.ended = false;
         s.isTaxiMoving = false;
-        soundEngine.setCruising(false);
-        soundEngine.playRefill();
+        feedbackEngine.playRefill();
         syncHudFromRef();
         persistCurrentState();
         setScreen('refill');
@@ -2536,8 +1776,7 @@ export default function App() {
         s.ended = true;
         s.started = false;
         s.isTaxiMoving = false;
-        soundEngine.setCruising(false);
-        soundEngine.playRouteComplete();
+        feedbackEngine.playRouteComplete();
         syncHudFromRef();
         persistCurrentState(s.level + 1);
         setScreen('finish');
@@ -2545,7 +1784,6 @@ export default function App() {
       }
 
       syncHudFromRef();
-      setRenderTick((t) => t + 1);
     },
     [
       adBannerText,
@@ -2558,15 +1796,128 @@ export default function App() {
     ]
   );
 
+  const movePlayerRef = useRef(movePlayer);
+  movePlayerRef.current = movePlayer;
+  const autoMovePathRef = useRef<Point[]>([]);
+  const autoMoveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cancelAutoMove = useCallback(() => {
+    if (autoMoveTimerRef.current) {
+      clearTimeout(autoMoveTimerRef.current);
+      autoMoveTimerRef.current = null;
+    }
+    autoMovePathRef.current = [];
+  }, []);
+
+  const handleManualMove = useCallback((direction: number) => {
+    cancelAutoMove();
+    movePlayerRef.current(direction);
+  }, [cancelAutoMove]);
+
+  const handleBoardTap = useCallback(
+    (tap: Point, size: { width: number; height: number }) => {
+      const state = simRef.current;
+      if (
+        !state.started ||
+        state.ended ||
+        screen !== 'playing' ||
+        settingsOpen ||
+        adBannerText ||
+        size.width <= 0 ||
+        size.height <= 0
+      ) {
+        return;
+      }
+
+      const worldSize = Math.max(120, Math.min(size.width, size.height));
+      const cellSize = worldSize / state.gridSize;
+      const offsetX = (size.width - worldSize) / 2;
+      const offsetY = (size.height - worldSize) / 2;
+      const target = {
+        x: Math.floor((tap.x - offsetX) / cellSize),
+        y: Math.floor((tap.y - offsetY) / cellSize),
+      };
+      if (
+        target.x < 0 ||
+        target.y < 0 ||
+        target.x >= state.gridSize ||
+        target.y >= state.gridSize
+      ) {
+        return;
+      }
+
+      const path = findShortestPath(state.maze, state.gridSize, state.player, target);
+      if (path.length < 2) return;
+
+      cancelAutoMove();
+      autoMovePathRef.current = path.slice(1);
+
+      const advanceAlongPath = () => {
+        autoMoveTimerRef.current = null;
+        const current = simRef.current;
+        if (
+          !current.started ||
+          current.ended ||
+          screen !== 'playing' ||
+          settingsOpen ||
+          adBannerText
+        ) {
+          cancelAutoMove();
+          return;
+        }
+        if (current.boardingPause > 0) {
+          autoMoveTimerRef.current = setTimeout(advanceAlongPath, 50);
+          return;
+        }
+
+        const nextCell = autoMovePathRef.current[0];
+        if (!nextCell) return;
+        const direction = DIRS.findIndex(
+          (dir) =>
+            current.player.x + dir.x === nextCell.x &&
+            current.player.y + dir.y === nextCell.y
+        );
+        if (direction < 0 || !canMoveCell(current.maze, current.gridSize, current.player.x, current.player.y, direction)) {
+          cancelAutoMove();
+          return;
+        }
+
+        const previousX = current.player.x;
+        const previousY = current.player.y;
+        movePlayerRef.current(direction);
+        if (current.player.x === previousX && current.player.y === previousY) {
+          cancelAutoMove();
+          return;
+        }
+        autoMovePathRef.current.shift();
+        if (autoMovePathRef.current.length > 0) {
+          autoMoveTimerRef.current = setTimeout(advanceAlongPath, 150);
+        }
+      };
+
+      advanceAlongPath();
+    },
+    [adBannerText, cancelAutoMove, screen, settingsOpen]
+  );
+
+  useEffect(() => {
+    if (screen !== 'playing' || settingsOpen || adBannerText) {
+      cancelAutoMove();
+    }
+  }, [adBannerText, cancelAutoMove, screen, settingsOpen]);
+
+  useEffect(() => () => cancelAutoMove(), [cancelAutoMove]);
+
   /* ============================================================
      60FPS ANIMATION LOOP
      ============================================================ */
 
   useEffect(() => {
     let rafId: number;
-    let lastTime = performance.now();
+    let lastTime = Date.now();
 
-    const tick = (now: number) => {
+    const tick = () => {
+      const now = Date.now();
       const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
       const s = simRef.current;
@@ -2596,7 +1947,6 @@ export default function App() {
       const pdist = Math.hypot(pdx, pdy);
       if (pdist > 0.002) {
         s.isTaxiMoving = true;
-        soundEngine.setCruising(true);
         const step = Math.min(pdist, PLAYER_SPEED * dt);
         s.playerVisual = {
           x: s.playerVisual.x + (pdx / pdist) * step,
@@ -2604,10 +1954,7 @@ export default function App() {
         };
       } else {
         s.playerVisual = { ...s.player };
-        if (s.isTaxiMoving) {
-          s.isTaxiMoving = false;
-          soundEngine.setCruising(false);
-        }
+        s.isTaxiMoving = false;
       }
 
       if (s.started && !s.ended && !adBannerText && !settingsOpen && s.cops.length > 0) {
@@ -2679,7 +2026,6 @@ export default function App() {
         s.hearts = s.hearts.filter((h) => h.age < 0.9);
       }
 
-      setRenderTick((t) => (t + 1) % 100000);
       rafId = requestAnimationFrame(tick);
     };
 
@@ -2688,63 +2034,11 @@ export default function App() {
   }, [adBannerText, handleCaught, handleRushExpired, settingsOpen]);
 
   /* ============================================================
-     KEYBOARD & POINTER/TOUCH SWIPE CONTROLS
-     ============================================================ */
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && settingsOpen) {
-        setSettingsOpen(false);
-        return;
-      }
-      const map: Record<string, number> = {
-        ArrowUp: 0,
-        w: 0,
-        W: 0,
-        ArrowRight: 1,
-        d: 1,
-        D: 1,
-        ArrowDown: 2,
-        s: 2,
-        S: 2,
-        ArrowLeft: 3,
-        a: 3,
-        A: 3,
-      };
-      if (map[e.key] !== undefined) {
-        e.preventDefault();
-        movePlayer(map[e.key]);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [movePlayer, settingsOpen]);
-
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    soundEngine.unlockAndSync(simRef.current.started && !simRef.current.ended);
-    touchStartRef.current = { x: e.clientX, y: e.clientY };
-  };
-
-  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!touchStartRef.current) return;
-    const dx = e.clientX - touchStartRef.current.x;
-    const dy = e.clientY - touchStartRef.current.y;
-    touchStartRef.current = null;
-    if (Math.max(Math.abs(dx), Math.abs(dy)) < 16) return;
-    if (Math.abs(dx) > Math.abs(dy)) {
-      movePlayer(dx > 0 ? 1 : 3);
-    } else {
-      movePlayer(dy > 0 ? 2 : 0);
-    }
-  };
-
-  /* ============================================================
-     MODAL & PIT-STOP HANDLERS
+     REWARDED AD & PIT-STOP HANDLERS (MOBILE AD SDK READY)
      ============================================================ */
 
   const runCosyPitStop = (message: string, onComplete: () => void) => {
-    soundEngine.unlockAndSync(false);
-    soundEngine.playRefill();
+    feedbackEngine.playRefill();
     setScreen('playing');
     setAdBannerText(message);
     setTimeout(() => {
@@ -2752,58 +2046,24 @@ export default function App() {
       onComplete();
       syncHudFromRef();
       persistCurrentState();
-      setRenderTick((t) => t + 1);
     }, 1500);
   };
 
-  const showAdError = (message: string) => {
-    setAdBannerText(message);
-    window.setTimeout(() => setAdBannerText(null), 2500);
-  };
-
-  const watchAd = (action: AdAction, onComplete: () => void) => {
-    if (pendingAdRewardRef.current) return;
-
-    const initializeAndOpenPlayer = window.initializeAndOpenPlayer;
-    if (!initializeAndOpenPlayer) {
-      showAdError('Ad service is unavailable. Please try again later.');
-      return;
-    }
-
+  // Replace simulated reward timer with react-native-google-mobile-ads RewardedAd.show()
+  const watchRewardedAd = (action: AdAction, onRewardEarned: () => void) => {
+    if (adLoadingAction !== null) return;
     setAdLoadingAction(action);
-    pendingAdRewardRef.current = onComplete;
-    try {
-      initializeAndOpenPlayer({
-        apiKey: APPLIXIR_API_KEY,
-        injectionElementId: 'applixir-ad-container',
-        adStatusCallbackFn: (status) => {
-          if (status.type !== 'complete') return;
-          const reward = pendingAdRewardRef.current;
-          pendingAdRewardRef.current = null;
-          setAdLoadingAction(null);
-          reward?.();
-        },
-        adErrorCallbackFn: (error) => {
-          pendingAdRewardRef.current = null;
-          setAdLoadingAction(null);
-          console.error('Ad error:', error.getError().data);
-          showAdError("Ad couldn't play. No reward was applied. Please try again.");
-        },
-      });
-    } catch (error) {
-      pendingAdRewardRef.current = null;
+    setTimeout(() => {
       setAdLoadingAction(null);
-      console.error('Ad error:', error);
-      showAdError("Ad couldn't play. No reward was applied. Please try again.");
-    }
+      onRewardEarned();
+    }, 900);
   };
 
   const handleSettlePatrol = () => {
     const s = simRef.current;
     const cost = currentBribeCost();
     if (s.cash < cost) return;
-    soundEngine.unlockAndSync(true);
-    soundEngine.playClick();
+    feedbackEngine.playClick();
     if (s.bribedCopIndex >= 0 && s.bribedCopIndex < s.cops.length) {
       s.cops.splice(s.bribedCopIndex, 1);
     }
@@ -2822,7 +2082,7 @@ export default function App() {
 
   const handleDetourPass = () => {
     const s = simRef.current;
-    watchAd('detour', () => {
+    watchRewardedAd('detour', () => {
       s.adUsedForBribe = true;
       s.caughtCount++;
       if (s.bribedCopIndex >= 0 && s.bribedCopIndex < s.cops.length) {
@@ -2841,8 +2101,7 @@ export default function App() {
     const price = currentFuelPrice();
     const maxAffordable = Math.floor(Math.min(100 - s.fuel, s.cash / price));
     if (maxAffordable <= 0) return;
-    soundEngine.unlockAndSync(true);
-    soundEngine.playRefill();
+    feedbackEngine.playRefill();
     s.cash -= maxAffordable * price;
     s.fuel += maxAffordable;
     syncHudFromRef();
@@ -2854,7 +2113,7 @@ export default function App() {
 
   const handleComplimentaryTopUp = () => {
     const s = simRef.current;
-    watchAd('fuel', () => {
+    watchRewardedAd('fuel', () => {
       s.adUsedForFuel = true;
       runCosyPitStop('Tank topped up to 100%.', () => {
         s.fuel = 100;
@@ -2875,7 +2134,7 @@ export default function App() {
 
   const handleExtraRushTime = () => {
     const s = simRef.current;
-    watchAd('rush', () => {
+    watchRewardedAd('rush', () => {
       s.rushBonusUsed = true;
       runCosyPitStop('+12s locked onto Rush clock.', () => {
         s.rushTimeRemaining = 12;
@@ -2888,7 +2147,7 @@ export default function App() {
   const handleWatchAdRefuelBeforeNextRound = () => {
     const s = simRef.current;
     const nextLvl = s.level + 1;
-    watchAd('nextRoute', () => {
+    watchRewardedAd('nextRoute', () => {
       runCosyPitStop('Ad spot complete — tank refueled to 100% for next route.', () => {
         s.fuel = 100;
         generateMazeLevel(nextLvl, false);
@@ -2896,27 +2155,11 @@ export default function App() {
     });
   };
 
-  /* ============================================================
-     COMPUTED BOARD GEOMETRY (FRAMELESS EDGE-TO-EDGE STREET CANVAS)
-     ============================================================ */
-
   const s = simRef.current;
-  const gs = s.gridSize;
-  const worldSize = Math.max(120, Math.min(boardDim.width, boardDim.height));
-  const cellSize = worldSize / gs;
-  const ox = (boardDim.width - worldSize) / 2;
-  const oy = (boardDim.height - worldSize) / 2;
-
-  const hopOffset =
-    s.boardingHop > 0 ? Math.sin((1 - s.boardingHop) * Math.PI) * cellSize * 0.3 : 0;
-  const inGrace = s.steps < COP_GRACE_STEPS;
-  const playerInSafe = s.safeZoneSet.has(posKey(s.player.x, s.player.y)) && !s.ended;
-
   const activeConfig = getLevelConfig(level);
   const fuelPrice = currentFuelPrice();
   const maxAffordableFuel = Math.floor(Math.min(100 - fuel, cash / fuelPrice));
   const bribeCost = currentBribeCost();
-  const wallThickness = Math.max(2.5, cellSize * 0.085);
 
   const hasResumeProgress =
     savedProgress !== null && (savedProgress.level > 1 || savedProgress.cash > 0);
@@ -2928,82 +2171,86 @@ export default function App() {
       : 'SILENT (INTRO)';
 
   return (
-    <div style={styles.container}>
-      <style>{APP_ANIMATION_CSS}</style>
-      <div id="applixir-ad-container" />
+    <SafeAreaView style={styles.container} edges={['top']}>
+      <StatusBar barStyle="light-content" backgroundColor="#000000" />
 
-      <div style={styles.inner}>
+      <View style={styles.inner}>
         {/* CLEAN BRAND HEADER WITH SINGLE SETTINGS MODAL TRIGGER */}
-        <header style={styles.topBrandingWrapper}>
-          <div style={styles.logoContainer}>
-            <div style={styles.logoTextRow}>
-              <span style={styles.logoText}>Uthutho</span>
-              <span style={styles.logoDot}>.</span>
-            </div>
-            <span style={styles.moveSmarter}>MOVE SMARTER</span>
-          </div>
+        <View style={styles.topBrandingWrapper}>
+          <View style={styles.logoContainer}>
+            <View style={styles.logoTextRow}>
+              <Text style={styles.logoText}>Uthutho</Text>
+              <Text style={styles.logoDot}>.</Text>
+            </View>
+            <Text style={styles.moveSmarter}>MOVE SMARTER</Text>
+          </View>
 
-          <div style={styles.headerRightGroup}>
-            <span
-              className="uthutho-badge-snap"
-              style={{
-                ...styles.routePill,
-                ...(isRushActive ? styles.rushPill : {}),
-              }}
-            >
-              {isRushActive
-                ? `RUSH ${String(level).padStart(2, '0')} · ${rushTimeLeft}s`
-                : `ROUTE ${String(level).padStart(2, '0')}`}
-            </span>
+          <View style={styles.headerRightGroup}>
+            <View style={[styles.routePill, isRushActive && styles.rushPill]}>
+              <Text style={[styles.routePillText, isRushActive && styles.rushPillText]}>
+                {isRushActive
+                  ? `RUSH ${String(level).padStart(2, '0')} · ${rushTimeLeft}s`
+                  : `ROUTE ${String(level).padStart(2, '0')}`}
+              </Text>
+            </View>
 
-            <button
-              type="button"
+            <TouchableOpacity
+              activeOpacity={0.8}
               style={styles.settingsTriggerBtn}
-              onClick={() => {
-                soundEngine.unlockAndSync(s.started && !s.ended);
-                soundEngine.playClick();
+              onPress={() => {
+                feedbackEngine.playClick();
                 setSettingsOpen(true);
               }}
-              aria-label="Open Settings"
+              accessibilityLabel="Open Settings"
             >
               <SettingsGearIcon color="#1ea2b1" />
-              <span style={styles.settingsTriggerLabel}>SETTINGS</span>
-            </button>
-          </div>
-        </header>
+              <Text style={styles.settingsTriggerLabel}>SETTINGS</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
 
-        {/* PROMINENT FOCAL METRICS: FUEL, CASH & STREAK */}
-        <section aria-label="Core telemetry" style={styles.heroMetricsBar}>
-          <LiquidFuelChip fuel={fuel} clock={s.clock} />
+        {/* PROMINENT THREE-PILLAR FOCUS BAR: FUEL, CASH, STREAK */}
+        <RouteGameMetrics
+          fuel={fuel}
+          cash={cash}
+          streak={streak}
+          streakPopping={streakPopping}
+          active={screen === 'playing' && !settingsOpen && !adBannerText}
+        />
 
-          <div style={styles.heroMetricCard}>
-            <span style={styles.heroMetricLabel}>CASH</span>
-            <span style={{ ...styles.heroMetricValue, color: '#1ea2b1' }}>R{cash}</span>
-          </div>
+        {/* FRAMELESS STREET CANVAS WITH TOUCH PANRESPONDER */}
+        <View style={styles.framelessCanvas}>
+          <RouteGameCanvas
+            animate={screen === 'playing' && !settingsOpen && !adBannerText}
+            onMove={handleManualMove}
+            onTap={handleBoardTap}
+            renderFrame={({ width, height }) => {
+              const s = simRef.current;
+              const gs = s.gridSize;
+              const worldSize = Math.max(120, Math.min(width, height));
+              const cellSize = worldSize / gs;
+              const ox = (width - worldSize) / 2;
+              const oy = (height - worldSize) / 2;
+              const hopOffset =
+                s.boardingHop > 0 ? Math.sin((1 - s.boardingHop) * Math.PI) * cellSize * 0.3 : 0;
+              const inGrace = s.steps < COP_GRACE_STEPS;
+              const playerInSafe =
+                s.safeZoneSet.has(posKey(s.player.x, s.player.y)) && !s.ended;
+              const wallThickness = Math.max(2.5, cellSize * 0.085);
 
-          <BurningStreakChip streak={streak} popping={streakPopping} clock={s.clock} />
-        </section>
-
-        {/* FRAMELESS STREET CANVAS — INTEGRATED DIRECTLY INTO APP SURFACE */}
-        <main
-          ref={boardRef}
-          style={styles.framelessCanvas}
-          onPointerDown={handlePointerDown}
-          onPointerUp={handlePointerUp}
-        >
-          <svg
-            width="100%"
-            height="100%"
-            viewBox={`0 0 ${Math.max(1, boardDim.width)} ${Math.max(1, boardDim.height)}`}
-            style={{ display: 'block', touchAction: 'none', userSelect: 'none' }}
+              return (
+          <Svg
+            width={width}
+            height={height}
+            viewBox={`0 0 ${Math.max(1, width)} ${Math.max(1, height)}`}
           >
-            <rect x={0} y={0} width={boardDim.width} height={boardDim.height} fill="#000000" />
+            <Rect x={0} y={0} width={width} height={height} fill="#000000" />
 
             {/* Safe Zone Auras */}
             {Array.from(s.safeZoneSet).map((k) => {
               const [sx, sy] = k.split(',').map(Number);
               return (
-                <rect
+                <Rect
                   key={`safe-${k}`}
                   x={ox + sx * cellSize}
                   y={oy + sy * cellSize}
@@ -3017,7 +2264,7 @@ export default function App() {
 
             {/* Paved Road Tiles */}
             {s.roadTiles.map((t) => (
-              <rect
+              <Rect
                 key={`road-${t.x}-${t.y}`}
                 x={ox + t.x * cellSize}
                 y={oy + t.y * cellSize}
@@ -3057,15 +2304,15 @@ export default function App() {
             })}
 
             {/* Maze Walls */}
-            <g>
+            <G>
               {s.maze.map((row, y) =>
                 row.map((c, x) => {
                   const px = ox + x * cellSize;
                   const py = oy + y * cellSize;
                   return (
-                    <g key={`wall-${x}-${y}`}>
+                    <G key={`wall-${x}-${y}`}>
                       {c.walls[0] && (
-                        <line
+                        <Line
                           x1={px}
                           y1={py}
                           x2={px + cellSize}
@@ -3077,7 +2324,7 @@ export default function App() {
                         />
                       )}
                       {c.walls[1] && (
-                        <line
+                        <Line
                           x1={px + cellSize}
                           y1={py}
                           x2={px + cellSize}
@@ -3089,7 +2336,7 @@ export default function App() {
                         />
                       )}
                       {c.walls[2] && (
-                        <line
+                        <Line
                           x1={px}
                           y1={py + cellSize}
                           x2={px + cellSize}
@@ -3101,7 +2348,7 @@ export default function App() {
                         />
                       )}
                       {c.walls[3] && (
-                        <line
+                        <Line
                           x1={px}
                           y1={py}
                           x2={px}
@@ -3112,17 +2359,17 @@ export default function App() {
                           strokeLinecap="round"
                         />
                       )}
-                    </g>
+                    </G>
                   );
                 })
               )}
-            </g>
+            </G>
 
             {/* Active Teal Route Highlights & Dashed Path */}
             {s.segmentRoute.length >= 2 && (
-              <g>
+              <G>
                 {s.segmentRoute.map((p, idx) => (
-                  <rect
+                  <Rect
                     key={`rg-${idx}`}
                     x={ox + p.x * cellSize}
                     y={oy + p.y * cellSize}
@@ -3132,7 +2379,7 @@ export default function App() {
                     fillOpacity={0.12}
                   />
                 ))}
-                <path
+                <Path
                   d={s.segmentRoute
                     .map((p, idx) => {
                       const rx = ox + p.x * cellSize + cellSize / 2;
@@ -3153,18 +2400,18 @@ export default function App() {
                   const ex = ox + end.x * cellSize + cellSize / 2;
                   const ey = oy + end.y * cellSize + cellSize / 2;
                   return (
-                    <g>
-                      <circle cx={ex} cy={ey} r={cellSize * 0.2} fill="#1ea2b1" fillOpacity={0.35} />
-                      <circle cx={ex} cy={ey} r={cellSize * 0.11} fill="#1ea2b1" />
-                    </g>
+                    <G>
+                      <Circle cx={ex} cy={ey} r={cellSize * 0.2} fill="#1ea2b1" fillOpacity={0.35} />
+                      <Circle cx={ex} cy={ey} r={cellSize * 0.11} fill="#1ea2b1" />
+                    </G>
                   );
                 })()}
-              </g>
+              </G>
             )}
 
             {/* Start Marker */}
-            <g>
-              <circle
+            <G>
+              <Circle
                 cx={ox + cellSize / 2}
                 cy={oy + cellSize / 2}
                 r={cellSize * 0.26}
@@ -3174,13 +2421,13 @@ export default function App() {
                 fill="#10b981"
                 fillOpacity={0.16}
               />
-              <circle
+              <Circle
                 cx={ox + cellSize / 2}
                 cy={oy + cellSize / 2}
                 r={cellSize * 0.1}
                 fill="#10b981"
               />
-            </g>
+            </G>
 
             {/* Commuters at Taxi Stops */}
             {s.passengers.map((p, idx) => {
@@ -3211,12 +2458,12 @@ export default function App() {
             ))}
 
             {/* Destination Rank Flag */}
-            <g
+            <G
               transform={`translate(${ox + (gs - 1) * cellSize + cellSize / 2}, ${
                 oy + (gs - 1) * cellSize + cellSize / 2
               })`}
             >
-              <line
+              <Line
                 x1={-cellSize * 0.16}
                 y1={cellSize * 0.24}
                 x2={-cellSize * 0.16}
@@ -3225,7 +2472,7 @@ export default function App() {
                 strokeWidth={Math.max(1.8, cellSize * 0.045)}
                 strokeLinecap="round"
               />
-              <rect
+              <Rect
                 x={-cellSize * 0.16}
                 y={-cellSize * 0.24}
                 width={cellSize * 0.34}
@@ -3235,14 +2482,14 @@ export default function App() {
                 stroke="#ffffff"
                 strokeWidth={1}
               />
-            </g>
+            </G>
 
             {/* Patrol Vans */}
             {s.cops.map((c, idx) => {
               const cx = ox + c.vx * cellSize + cellSize / 2;
               const cy = oy + c.vy * cellSize + cellSize / 2;
               return (
-                <g key={`cop-${idx}`}>
+                <G key={`cop-${idx}`}>
                   <PoliceVanSvg
                     cx={cx}
                     cy={cy}
@@ -3251,7 +2498,7 @@ export default function App() {
                     clock={s.clock}
                   />
                   {inGrace && (
-                    <circle
+                    <Circle
                       cx={cx}
                       cy={cy - cellSize * 0.34}
                       r={cellSize * 0.08}
@@ -3260,12 +2507,12 @@ export default function App() {
                       strokeWidth={1.2}
                     />
                   )}
-                </g>
+                </G>
               );
             })}
 
             {/* Player Toyota Quantum Taxi */}
-            <g>
+            <G>
               <QuantumTaxiSvg
                 cx={ox + s.playerVisual.x * cellSize + cellSize / 2}
                 cy={oy + s.playerVisual.y * cellSize + cellSize / 2 - hopOffset}
@@ -3275,7 +2522,7 @@ export default function App() {
                 clock={s.clock}
               />
               {playerInSafe && (
-                <circle
+                <Circle
                   cx={ox + s.playerVisual.x * cellSize + cellSize / 2}
                   cy={oy + s.playerVisual.y * cellSize - cellSize * 0.06 - hopOffset}
                   r={cellSize * 0.09}
@@ -3284,7 +2531,7 @@ export default function App() {
                   strokeWidth={1.2}
                 />
               )}
-            </g>
+            </G>
 
             {/* Boarding Pulse Rings */}
             {s.hearts.map((h) => {
@@ -3292,7 +2539,7 @@ export default function App() {
               const cx = ox + h.x * cellSize + cellSize / 2;
               const cy = oy + h.y * cellSize + cellSize / 2;
               return (
-                <circle
+                <Circle
                   key={`heart-${h.id}`}
                   cx={cx}
                   cy={cy}
@@ -3311,7 +2558,7 @@ export default function App() {
               const cx = ox + p.x * cellSize + cellSize / 2;
               const cy = oy + p.y * cellSize + cellSize / 2 - t * cellSize * 1.05;
               return (
-                <text
+                <SvgText
                   key={`pop-${p.id}`}
                   x={cx}
                   y={cy}
@@ -3322,713 +2569,703 @@ export default function App() {
                   textAnchor="middle"
                 >
                   {p.text}
-                </text>
+                </SvgText>
               );
             })}
-          </svg>
+          </Svg>
+              );
+            }}
+          />
 
           {/* PIT-STOP BANNER */}
           {adBannerText && (
-            <div style={styles.overlay}>
-              <div className="uthutho-summary-smash" style={styles.panel}>
-                <div style={styles.eyebrow}>PIT STOP</div>
-                <div style={styles.modalSub}>{adBannerText}</div>
-                <div style={styles.pitBarTrack}>
-                  <div style={styles.pitBarFill} />
-                </div>
-              </div>
-            </div>
+            <View style={styles.overlay}>
+              <Animated.View style={[styles.panel, { transform: [{ scale: overlayScale }] }]}>
+                <Text style={styles.eyebrow}>PIT STOP</Text>
+                <Text style={styles.modalSub}>{adBannerText}</Text>
+                <View style={styles.pitBarTrack}>
+                  <View style={styles.pitBarFill} />
+                </View>
+              </Animated.View>
+            </View>
           )}
 
           {/* START OVERLAY */}
           {screen === 'start' && (
-            <div style={styles.overlay}>
-              <div className="uthutho-summary-smash" style={styles.panel}>
-                <div style={styles.eyebrow}>
+            <View style={styles.overlay}>
+              <Animated.View style={[styles.panel, { transform: [{ scale: overlayScale }] }]}>
+                <Text style={styles.eyebrow}>
                   UTHUTHO · {activeTrack ? TRACK_LABELS[activeTrack] : 'ROUTE RUNNER'}
-                </div>
-                <div style={styles.heroTitle}>
-                  FIND YOUR
-                  <br />
-                  <span style={{ color: '#1ea2b1', fontStyle: 'italic' }}>WAY HOME.</span>
-                </div>
-                <div style={styles.modalSub}>
+                </Text>
+                <Text style={styles.heroTitle}>
+                  FIND YOUR{'\n'}
+                  <Text style={styles.heroTitleAccent}>WAY HOME.</Text>
+                </Text>
+                <Text style={styles.modalSub}>
                   Open Settings anytime for audio, track switching, or a full route reset.
-                </div>
+                </Text>
 
                 {hasResumeProgress && savedProgress && (
-                  <div style={styles.savedProgressCard}>
-                    <div style={styles.savedProgressLabel}>SAVED WALLET PROGRESS</div>
-                    <div style={styles.savedProgressRow}>
-                      <span style={styles.savedProgressRoute}>
+                  <View style={styles.savedProgressCard}>
+                    <Text style={styles.savedProgressLabel}>SAVED WALLET PROGRESS</Text>
+                    <View style={styles.savedProgressRow}>
+                      <Text style={styles.savedProgressRoute}>
                         ROUTE {String(savedProgress.level).padStart(2, '0')}
-                      </span>
-                      <span style={styles.savedProgressCash}>R{savedProgress.cash}</span>
-                      <span style={styles.savedProgressMeta}>{savedProgress.fuel}% FUEL</span>
-                    </div>
-                  </div>
+                      </Text>
+                      <Text style={styles.savedProgressCash}>R{savedProgress.cash}</Text>
+                      <Text style={styles.savedProgressMeta}>{savedProgress.fuel}% FUEL</Text>
+                    </View>
+                  </View>
                 )}
 
-                <div style={styles.tutorialBox}>
-                  <div style={styles.tutorialHeading}>HOW TO PLAY</div>
-                  <div style={styles.tutorialLine}>
-                    - Swipe anywhere on the street (or tap D-pad / arrows) to drive.
-                  </div>
-                  <div style={styles.tutorialLine}>
-                    - Every 5th route locks a Rush Mode countdown timer.
-                  </div>
-                  <div style={styles.tutorialLine}>
-                    - Keep your tank fueled and chain on-route fares for streak bonuses.
-                  </div>
-                </div>
+                <ScrollView style={styles.tutorialBox} showsVerticalScrollIndicator={false}>
+                  <Text style={styles.tutorialHeading}>HOW TO PLAY</Text>
+                  <Text style={styles.tutorialLine}>
+                    • Tap a maze tile to drive there along the streets, or swipe / use the D-pad.
+                  </Text>
+                  <Text style={styles.tutorialLine}>
+                    • Every 5th route locks a Rush Mode countdown timer.
+                  </Text>
+                  <Text style={styles.tutorialLine}>
+                    • Keep your tank fueled and chain on-route fares for streak bonuses.
+                  </Text>
+                </ScrollView>
 
                 {hasResumeProgress && savedProgress ? (
                   <>
-                    <button
-                      type="button"
-                      className="uthutho-cta-pulse"
+                    <TouchableOpacity
+                      activeOpacity={0.85}
                       style={styles.primaryBtn}
-                      onClick={() => {
-                        soundEngine.unlockAndSync(false);
-                        soundEngine.playClick();
+                      onPress={() => {
+                        feedbackEngine.playClick();
                         generateMazeLevel(savedProgress.level, false);
                       }}
                     >
-                      CONTINUE ROUTE {String(savedProgress.level).padStart(2, '0')}
-                    </button>
-                    <button type="button" style={styles.ghostBtn} onClick={handleFullReset}>
-                      RESET TO ROUTE 01 (R0)
-                    </button>
+                      <Text style={styles.primaryBtnText}>
+                        CONTINUE ROUTE {String(savedProgress.level).padStart(2, '0')}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      activeOpacity={0.75}
+                      style={styles.ghostBtn}
+                      onPress={handleFullReset}
+                    >
+                      <Text style={styles.ghostBtnText}>RESET TO ROUTE 01 (R0)</Text>
+                    </TouchableOpacity>
                   </>
                 ) : (
-                  <button
-                    type="button"
-                    className="uthutho-cta-pulse"
+                  <TouchableOpacity
+                    activeOpacity={0.85}
                     style={styles.primaryBtn}
-                    onClick={() => {
-                      soundEngine.unlockAndSync(false);
-                      soundEngine.playClick();
+                    onPress={() => {
+                      feedbackEngine.playClick();
                       generateMazeLevel(1, true);
                     }}
                   >
-                    START DRIVE
-                  </button>
+                    <Text style={styles.primaryBtnText}>START DRIVE</Text>
+                  </TouchableOpacity>
                 )}
-              </div>
-            </div>
+              </Animated.View>
+            </View>
           )}
 
-          {/* LEVEL INTRO OVERLAY (SILENT) */}
+          {/* LEVEL INTRO OVERLAY */}
           {screen === 'levelIntro' && (
-            <div style={styles.overlay}>
-              <div className="uthutho-summary-smash" style={styles.panel}>
-                <div style={styles.eyebrow}>{activeConfig.intro.eyebrow}</div>
-                <div style={styles.heroTitle}>
+            <View style={styles.overlay}>
+              <Animated.View style={[styles.panel, { transform: [{ scale: overlayScale }] }]}>
+                <Text style={styles.eyebrow}>{activeConfig.intro.eyebrow}</Text>
+                <Text style={styles.heroTitle}>
                   {activeConfig.intro.titleTop}
-                  <br />
-                  <span style={{ color: '#1ea2b1', fontStyle: 'italic' }}>
+                  {'\n'}
+                  <Text style={styles.heroTitleAccent}>
                     {activeConfig.intro.titleHighlight}
-                  </span>
-                </div>
-                <div style={styles.modalSub}>{activeConfig.intro.sub}</div>
-                <div style={styles.tutorialBox}>
-                  <div style={styles.tutorialHeading}>THIS ROUTE</div>
+                  </Text>
+                </Text>
+                <Text style={styles.modalSub}>{activeConfig.intro.sub}</Text>
+                <ScrollView style={styles.tutorialBox} showsVerticalScrollIndicator={false}>
+                  <Text style={styles.tutorialHeading}>THIS ROUTE</Text>
                   {activeConfig.intro.bullets.map((b, i) => (
-                    <div key={i} style={styles.tutorialLine}>
-                      - {b}
-                    </div>
+                    <Text key={i} style={styles.tutorialLine}>
+                      • {b}
+                    </Text>
                   ))}
-                </div>
-                <button
-                  type="button"
-                  className="uthutho-cta-pulse"
+                </ScrollView>
+                <TouchableOpacity
+                  activeOpacity={0.85}
                   style={styles.primaryBtn}
-                  onClick={() => {
-                    soundEngine.unlockAndSync(false);
-                    soundEngine.playClick();
+                  onPress={() => {
+                    feedbackEngine.playClick();
                     simRef.current.started = true;
                     simRef.current.ended = false;
-                    soundEngine.lockTrackForLevel('playing', level);
+                    feedbackEngine.lockTrackForLevel('playing', level);
                     setScreen('playing');
                   }}
                 >
-                  {activeConfig.isRushMode
-                    ? `LOCK TIMER (${activeConfig.rushSeconds}s) & GO`
-                    : 'START ROUTE'}
-                </button>
-              </div>
-            </div>
+                  <Text style={styles.primaryBtnText}>
+                    {activeConfig.isRushMode
+                      ? `LOCK TIMER (${activeConfig.rushSeconds}s) & GO`
+                      : 'START ROUTE'}
+                  </Text>
+                </TouchableOpacity>
+              </Animated.View>
+            </View>
           )}
 
           {/* RUSH TIMER EXPIRED OVERLAY */}
           {screen === 'outOfTime' && (
-            <div style={styles.overlay}>
-              <div className="uthutho-summary-smash" style={styles.panel}>
+            <View style={styles.overlay}>
+              <Animated.View style={[styles.panel, { transform: [{ scale: overlayScale }] }]}>
                 <ClockLockVectorIcon size={28} color="#1ea2b1" />
-                <div style={styles.eyebrow}>RUSH MODE · TIME UP</div>
-                <div style={styles.heroTitle}>
-                  CLOCK HIT
-                  <br />
-                  <span style={{ color: '#1ea2b1', fontStyle: 'italic' }}>ZERO.</span>
-                </div>
-                <div style={styles.modalSub}>
+                <Text style={styles.eyebrow}>RUSH MODE · TIME UP</Text>
+                <Text style={styles.heroTitle}>
+                  CLOCK HIT{'\n'}
+                  <Text style={styles.heroTitleAccent}>ZERO.</Text>
+                </Text>
+                <Text style={styles.modalSub}>
                   You ran out of locked Rush time before reaching the rank flag.
-                </div>
+                </Text>
                 {!s.rushBonusUsed && (
-                  <button
-                    type="button"
-                    style={{
-                      ...styles.primaryBtn,
-                      ...(adLoadingAction ? { opacity: 0.65, cursor: 'wait' } : {}),
-                    }}
+                  <TouchableOpacity
+                    activeOpacity={0.85}
                     disabled={adLoadingAction !== null}
-                    aria-busy={adLoadingAction === 'rush'}
-                    onClick={handleExtraRushTime}
+                    style={[
+                      styles.primaryBtn,
+                      adLoadingAction !== null && styles.disabledBtn,
+                    ]}
+                    onPress={handleExtraRushTime}
                   >
-                    {adLoadingAction === 'rush' ? (
-                      <>
-                        <span className="uthutho-ad-spinner" aria-hidden="true" />
-                        LOADING AD...
-                      </>
-                    ) : (
-                      'WATCH AD · LOCK +12s EXTRA TIME'
-                    )}
-                  </button>
+                    <Text style={styles.primaryBtnText}>
+                      {adLoadingAction === 'rush'
+                        ? 'LOADING AD...'
+                        : 'WATCH AD · LOCK +12s EXTRA TIME'}
+                    </Text>
+                  </TouchableOpacity>
                 )}
-                <button
-                  type="button"
+                <TouchableOpacity
+                  activeOpacity={0.85}
                   style={s.rushBonusUsed ? styles.primaryBtn : styles.ghostBtn}
-                  onClick={() => {
-                    soundEngine.unlockAndSync(false);
-                    soundEngine.playClick();
+                  onPress={() => {
+                    feedbackEngine.playClick();
                     generateMazeLevel(level, false);
                   }}
                 >
-                  RETRY RUSH ROUTE {String(level).padStart(2, '0')}
-                </button>
-              </div>
-            </div>
+                  <Text style={s.rushBonusUsed ? styles.primaryBtnText : styles.ghostBtnText}>
+                    RETRY RUSH ROUTE {String(level).padStart(2, '0')}
+                  </Text>
+                </TouchableOpacity>
+              </Animated.View>
+            </View>
           )}
 
-          {/* PATROL CHECKPOINT OVERLAY — COOL DRINK & TOYU BANTER */}
+          {/* PATROL CHECKPOINT OVERLAY */}
           {screen === 'busted' && (
-            <div style={styles.overlay}>
-              <div className="uthutho-summary-smash" style={styles.panel}>
+            <View style={styles.overlay}>
+              <Animated.View style={[styles.panel, { transform: [{ scale: overlayScale }] }]}>
                 <PatrolVectorIcon size={28} color="#1ea2b1" />
-                <div style={styles.eyebrow}>{patrolQuote.eyebrow}</div>
-                <div style={styles.heroTitle}>
+                <Text style={styles.eyebrow}>{patrolQuote.eyebrow}</Text>
+                <Text style={styles.heroTitle}>
                   {patrolQuote.headlineTop}
-                  <br />
-                  <span style={{ color: '#1ea2b1', fontStyle: 'italic' }}>
-                    {patrolQuote.headlineHighlight}
-                  </span>
-                </div>
+                  {'\n'}
+                  <Text style={styles.heroTitleAccent}>{patrolQuote.headlineHighlight}</Text>
+                </Text>
 
-                <div style={styles.patrolQuoteBox}>
-                  <div style={styles.patrolQuoteTag}>{patrolQuote.tag}</div>
-                  <div style={styles.patrolQuoteText}>{patrolQuote.line}</div>
-                </div>
+                <View style={styles.patrolQuoteBox}>
+                  <Text style={styles.patrolQuoteTag}>{patrolQuote.tag}</Text>
+                  <Text style={styles.patrolQuoteText}>{patrolQuote.line}</Text>
+                </View>
 
-                <button
-                  type="button"
-                  style={{
-                    ...styles.primaryBtn,
-                    ...(cash < bribeCost ? { opacity: 0.45, cursor: 'not-allowed' } : {}),
-                  }}
+                <TouchableOpacity
+                  activeOpacity={0.85}
                   disabled={cash < bribeCost}
-                  onClick={handleSettlePatrol}
+                  style={[styles.primaryBtn, cash < bribeCost && styles.disabledBtn]}
+                  onPress={handleSettlePatrol}
                 >
-                  {cash >= bribeCost
-                    ? `COOL DRINK MONEY · R${bribeCost}`
-                    : `NEED R${bribeCost} FOR COOL DRINK`}
-                </button>
+                  <Text style={styles.primaryBtnText}>
+                    {cash >= bribeCost
+                      ? `COOL DRINK MONEY · R${bribeCost}`
+                      : `NEED R${bribeCost} FOR COOL DRINK`}
+                  </Text>
+                </TouchableOpacity>
+
                 {!s.adUsedForBribe && (
-                  <button
-                    type="button"
-                    style={{
-                      ...styles.altBtn,
-                      ...(adLoadingAction ? { opacity: 0.65, cursor: 'wait' } : {}),
-                    }}
+                  <TouchableOpacity
+                    activeOpacity={0.85}
                     disabled={adLoadingAction !== null}
-                    aria-busy={adLoadingAction === 'detour'}
-                    onClick={handleDetourPass}
+                    style={[styles.altBtn, adLoadingAction !== null && styles.disabledBtn]}
+                    onPress={handleDetourPass}
                   >
-                    {adLoadingAction === 'detour' ? (
-                      <>
-                        <span className="uthutho-ad-spinner" aria-hidden="true" />
-                        LOADING AD...
-                      </>
-                    ) : (
-                      'WATCH AD · SHADE & DETOUR PASS'
-                    )}
-                  </button>
+                    <Text style={styles.altBtnText}>
+                      {adLoadingAction === 'detour'
+                        ? 'LOADING AD...'
+                        : 'WATCH AD · SHADE & DETOUR PASS'}
+                    </Text>
+                  </TouchableOpacity>
                 )}
-                <button
-                  type="button"
+
+                <TouchableOpacity
+                  activeOpacity={0.75}
                   style={styles.ghostBtn}
-                  onClick={() => {
-                    soundEngine.unlockAndSync(false);
-                    soundEngine.playClick();
+                  onPress={() => {
+                    feedbackEngine.playClick();
                     generateMazeLevel(level, false);
                   }}
                 >
-                  RETRY THIS ROUTE
-                </button>
-              </div>
-            </div>
+                  <Text style={styles.ghostBtnText}>RETRY THIS ROUTE</Text>
+                </TouchableOpacity>
+              </Animated.View>
+            </View>
           )}
 
           {/* OUT OF FUEL OVERLAY */}
           {screen === 'outOfFuel' && (
-            <div style={styles.overlay}>
-              <div className="uthutho-summary-smash" style={styles.panel}>
+            <View style={styles.overlay}>
+              <Animated.View style={[styles.panel, { transform: [{ scale: overlayScale }] }]}>
                 <PumpVectorIcon size={28} color="#1ea2b1" />
-                <div style={styles.eyebrow}>TANK RUNNING LOW</div>
-                <div style={styles.heroTitle}>
-                  NEIGHBOUR
-                  <br />
-                  <span style={{ color: '#1ea2b1', fontStyle: 'italic' }}>SPLASH!</span>
-                </div>
-                <div style={styles.modalSub}>
+                <Text style={styles.eyebrow}>TANK RUNNING LOW</Text>
+                <Text style={styles.heroTitle}>
+                  NEIGHBOUR{'\n'}
+                  <Text style={styles.heroTitleAccent}>SPLASH!</Text>
+                </Text>
+                <Text style={styles.modalSub}>
                   A friendly local driver shares a splash of fuel so you can keep cruising.
-                </div>
-                <button type="button" style={styles.primaryBtn} onClick={handleNeighbourSplash}>
-                  ACCEPT SPLASH (+45% FUEL)
-                </button>
-                <button
-                  type="button"
+                </Text>
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  style={styles.primaryBtn}
+                  onPress={handleNeighbourSplash}
+                >
+                  <Text style={styles.primaryBtnText}>ACCEPT SPLASH (+45% FUEL)</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  activeOpacity={0.75}
                   style={styles.ghostBtn}
-                  onClick={() => {
-                    soundEngine.unlockAndSync(false);
-                    soundEngine.playClick();
+                  onPress={() => {
+                    feedbackEngine.playClick();
                     generateMazeLevel(level, false);
                   }}
                 >
-                  RETRY THIS ROUTE
-                </button>
-              </div>
-            </div>
+                  <Text style={styles.ghostBtnText}>RETRY THIS ROUTE</Text>
+                </TouchableOpacity>
+              </Animated.View>
+            </View>
           )}
 
           {/* FUEL STATION SAFE ZONE OVERLAY */}
           {screen === 'refill' && (
-            <div style={styles.overlay}>
-              <div className="uthutho-summary-smash" style={styles.panel}>
+            <View style={styles.overlay}>
+              <Animated.View style={[styles.panel, { transform: [{ scale: overlayScale }] }]}>
                 <PumpVectorIcon size={28} color="#1ea2b1" />
-                <div style={styles.eyebrow}>FUEL STATION · SAFE ZONE</div>
-                <div style={styles.heroTitle}>
-                  REFILL
-                  <br />
-                  <span style={{ color: '#1ea2b1', fontStyle: 'italic' }}>TANK?</span>
-                </div>
-                <div style={styles.modalSub}>
+                <Text style={styles.eyebrow}>FUEL STATION · SAFE ZONE</Text>
+                <Text style={styles.heroTitle}>
+                  REFILL{'\n'}
+                  <Text style={styles.heroTitleAccent}>TANK?</Text>
+                </Text>
+                <Text style={styles.modalSub}>
                   Fuel is R{fuelPrice} per 1%. Cash: R{cash}. Tank: {fuel}%.
-                </div>
-                <button
-                  type="button"
-                  style={{
-                    ...styles.primaryBtn,
-                    ...(maxAffordableFuel <= 0 ? { opacity: 0.45, cursor: 'not-allowed' } : {}),
-                  }}
+                </Text>
+                <TouchableOpacity
+                  activeOpacity={0.85}
                   disabled={maxAffordableFuel <= 0}
-                  onClick={handleRefillCash}
+                  style={[styles.primaryBtn, maxAffordableFuel <= 0 && styles.disabledBtn]}
+                  onPress={handleRefillCash}
                 >
-                  {maxAffordableFuel > 0
-                    ? `REFILL ${maxAffordableFuel}% · R${maxAffordableFuel * fuelPrice}`
-                    : 'NEED CASH TO REFILL'}
-                </button>
+                  <Text style={styles.primaryBtnText}>
+                    {maxAffordableFuel > 0
+                      ? `REFILL ${maxAffordableFuel}% · R${maxAffordableFuel * fuelPrice}`
+                      : 'NEED CASH TO REFILL'}
+                  </Text>
+                </TouchableOpacity>
                 {!s.adUsedForFuel && (
-                  <button
-                    type="button"
-                    style={{
-                      ...styles.altBtn,
-                      ...(adLoadingAction ? { opacity: 0.65, cursor: 'wait' } : {}),
-                    }}
+                  <TouchableOpacity
+                    activeOpacity={0.85}
                     disabled={adLoadingAction !== null}
-                    aria-busy={adLoadingAction === 'fuel'}
-                    onClick={handleComplimentaryTopUp}
+                    style={[styles.altBtn, adLoadingAction !== null && styles.disabledBtn]}
+                    onPress={handleComplimentaryTopUp}
                   >
-                    {adLoadingAction === 'fuel' ? (
-                      <>
-                        <span className="uthutho-ad-spinner" aria-hidden="true" />
-                        LOADING AD...
-                      </>
-                    ) : (
-                      'WATCH AD · COMPLIMENTARY TOP-UP'
-                    )}
-                  </button>
+                    <Text style={styles.altBtnText}>
+                      {adLoadingAction === 'fuel'
+                        ? 'LOADING AD...'
+                        : 'WATCH AD · COMPLIMENTARY TOP-UP'}
+                    </Text>
+                  </TouchableOpacity>
                 )}
-                <button
-                  type="button"
+                <TouchableOpacity
+                  activeOpacity={0.75}
                   style={styles.ghostBtn}
-                  onClick={() => {
-                    soundEngine.unlockAndSync(true);
-                    soundEngine.playClick();
+                  onPress={() => {
+                    feedbackEngine.playClick();
                     setScreen('playing');
                     simRef.current.started = true;
                     simRef.current.ended = false;
                   }}
                 >
-                  NOT NOW
-                </button>
-              </div>
-            </div>
+                  <Text style={styles.ghostBtnText}>NOT NOW</Text>
+                </TouchableOpacity>
+              </Animated.View>
+            </View>
           )}
 
           {/* ROUTE COMPLETE EARNINGS BREAKDOWN OVERLAY */}
           {screen === 'finish' && (
-            <div style={styles.overlay}>
-              <div className="uthutho-summary-smash" style={styles.summaryPanel}>
-                <div style={styles.celebratePill}>
+            <View style={styles.overlay}>
+              <Animated.View
+                style={[styles.summaryPanel, { transform: [{ scale: overlayScale }] }]}
+              >
+                <View style={styles.celebratePill}>
                   <TrophyVectorIcon size={15} color="#000000" />
-                  <span>ROUTE {String(level).padStart(2, '0')} CLEARED</span>
-                </div>
+                  <Text style={styles.celebratePillText}>
+                    ROUTE {String(level).padStart(2, '0')} CLEARED
+                  </Text>
+                </View>
 
-                <div style={styles.summaryTitle}>
-                  SHIFT <span style={{ color: '#1ea2b1', fontStyle: 'italic' }}>SETTLED.</span>
-                </div>
+                <Text style={styles.summaryTitle}>
+                  SHIFT <Text style={styles.heroTitleAccent}>SETTLED.</Text>
+                </Text>
 
-                <div style={styles.breakdownCard}>
-                  <div className="uthutho-row-stagger-1" style={styles.breakdownRow}>
-                    <span style={styles.breakdownLabel}>
+                <View style={styles.breakdownCard}>
+                  <View style={styles.breakdownRow}>
+                    <Text style={styles.breakdownLabel}>
                       COMMUTER FARES ({routeBreakdown.pickupsCount})
-                    </span>
-                    <span style={styles.breakdownPos}>+R{routeBreakdown.baseFares}</span>
-                  </div>
+                    </Text>
+                    <Text style={styles.breakdownPos}>+R{routeBreakdown.baseFares}</Text>
+                  </View>
 
-                  <div className="uthutho-row-stagger-2" style={styles.breakdownRow}>
-                    <span style={styles.breakdownLabel}>
+                  <View style={styles.breakdownRow}>
+                    <Text style={styles.breakdownLabel}>
                       STREAK BONUS (PEAK x{routeBreakdown.peakStreak})
-                    </span>
-                    <span style={styles.breakdownPos}>+R{routeBreakdown.streakBonuses}</span>
-                  </div>
+                    </Text>
+                    <Text style={styles.breakdownPos}>+R{routeBreakdown.streakBonuses}</Text>
+                  </View>
 
                   {routeBreakdown.rushBonus > 0 && (
-                    <div className="uthutho-row-stagger-3" style={styles.breakdownRow}>
-                      <span style={styles.breakdownLabel}>RUSH CLOCK BONUS</span>
-                      <span style={styles.breakdownPos}>+R{routeBreakdown.rushBonus}</span>
-                    </div>
+                    <View style={styles.breakdownRow}>
+                      <Text style={styles.breakdownLabel}>RUSH CLOCK BONUS</Text>
+                      <Text style={styles.breakdownPos}>+R{routeBreakdown.rushBonus}</Text>
+                    </View>
                   )}
 
                   {routeBreakdown.settlementsPaid > 0 && (
-                    <div className="uthutho-row-stagger-3" style={styles.breakdownRow}>
-                      <span style={styles.breakdownLabel}>COOL DRINK SETTLEMENT</span>
-                      <span style={styles.breakdownNeg}>-R{routeBreakdown.settlementsPaid}</span>
-                    </div>
+                    <View style={styles.breakdownRow}>
+                      <Text style={styles.breakdownLabel}>COOL DRINK SETTLEMENT</Text>
+                      <Text style={styles.breakdownNeg}>-R{routeBreakdown.settlementsPaid}</Text>
+                    </View>
                   )}
 
-                  <div style={styles.breakdownDivider} />
+                  <View style={styles.breakdownDivider} />
 
-                  <div className="uthutho-row-stagger-4" style={styles.breakdownTotalRow}>
-                    <span style={styles.breakdownTotalLabel}>ROUTE NET</span>
-                    <span style={styles.breakdownTotalVal}>+R{routeBreakdown.netEarned}</span>
-                  </div>
+                  <View style={styles.breakdownTotalRow}>
+                    <Text style={styles.breakdownTotalLabel}>ROUTE NET</Text>
+                    <Text style={styles.breakdownTotalVal}>+R{routeBreakdown.netEarned}</Text>
+                  </View>
 
-                  <div style={styles.breakdownFootMeta}>
-                    <span>CASH: R{cash}</span>
-                    <span>FUEL LEFT: {fuel}% (-{routeBreakdown.fuelSpent}%)</span>
-                  </div>
-                </div>
+                  <View style={styles.breakdownFootMeta}>
+                    <Text style={styles.breakdownFootText}>CASH: R{cash}</Text>
+                    <Text style={styles.breakdownFootText}>
+                      FUEL LEFT: {fuel}% (-{routeBreakdown.fuelSpent}%)
+                    </Text>
+                  </View>
+                </View>
 
-                <button
-                  type="button"
-                  className="uthutho-cta-pulse"
+                <TouchableOpacity
+                  activeOpacity={0.85}
                   style={styles.primaryBtn}
-                  onClick={() => {
-                    soundEngine.unlockAndSync(false);
-                    soundEngine.playClick();
+                  onPress={() => {
+                    feedbackEngine.playClick();
                     generateMazeLevel(level + 1, false);
                   }}
                 >
-                  NEXT ROUTE ({String(level + 1).padStart(2, '0')})
-                </button>
+                  <Text style={styles.primaryBtnText}>
+                    NEXT ROUTE ({String(level + 1).padStart(2, '0')})
+                  </Text>
+                </TouchableOpacity>
 
                 {fuel < 100 && (
-                  <button
-                    type="button"
-                    style={{
-                      ...styles.altBtn,
-                      ...(adLoadingAction ? { opacity: 0.65, cursor: 'wait' } : {}),
-                    }}
+                  <TouchableOpacity
+                    activeOpacity={0.85}
                     disabled={adLoadingAction !== null}
-                    aria-busy={adLoadingAction === 'nextRoute'}
-                    onClick={handleWatchAdRefuelBeforeNextRound}
+                    style={[styles.altBtn, adLoadingAction !== null && styles.disabledBtn]}
+                    onPress={handleWatchAdRefuelBeforeNextRound}
                   >
-                    {adLoadingAction === 'nextRoute' ? (
-                      <>
-                        <span className="uthutho-ad-spinner" aria-hidden="true" />
-                        LOADING AD...
-                      </>
-                    ) : (
-                      `WATCH AD · REFUEL TO 100% FOR ROUTE ${String(level + 1).padStart(2, '0')}`
-                    )}
-                  </button>
+                    <Text style={styles.altBtnText}>
+                      {adLoadingAction === 'nextRoute'
+                        ? 'LOADING AD...'
+                        : `WATCH AD · REFUEL TO 100% FOR ROUTE ${String(level + 1).padStart(2, '0')}`}
+                    </Text>
+                  </TouchableOpacity>
                 )}
-              </div>
-            </div>
+              </Animated.View>
+            </View>
           )}
-        </main>
+        </View>
 
-        {/* COMPACT THUMB D-PAD & FOOTER */}
-        <footer style={styles.footerRow}>
-          <span style={styles.hintText}>
+        {/* ANDROID THUMB D-PAD & FOOTER */}
+        <View style={styles.footerRow}>
+          <Text style={styles.hintText} numberOfLines={1}>
             {isRushActive
               ? `RUSH ${rushTimeLeft}s · ${s.gasStations.length} GAS`
-              : `SWIPE OR TAP · ${s.gasStations.length} GAS & START SAFE`}
-          </span>
-          <div style={styles.dpadRow}>
-            <button type="button" style={styles.dpadBtn} onClick={() => movePlayer(3)}>
-              ◀
-            </button>
-            <button type="button" style={styles.dpadBtn} onClick={() => movePlayer(0)}>
-              ▲
-            </button>
-            <button type="button" style={styles.dpadBtn} onClick={() => movePlayer(2)}>
-              ▼
-            </button>
-            <button type="button" style={styles.dpadBtn} onClick={() => movePlayer(1)}>
-              ▶
-            </button>
-          </div>
-        </footer>
-
-        {/* SETTINGS MODAL (CONSOLIDATES MUSIC, SFX, GROOVE PREVIEW & RESET) */}
-        {settingsOpen && (
-          <div
-            style={styles.modalBackdrop}
-            onClick={() => setSettingsOpen(false)}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Settings"
-          >
-            <div
-              className="uthutho-summary-smash"
-              style={styles.settingsModalCard}
-              onClick={(e) => e.stopPropagation()}
+              : `TAP A TILE OR SWIPE · ${s.gasStations.length} GAS`}
+          </Text>
+          <View style={styles.dpadRow}>
+            <TouchableOpacity
+              activeOpacity={0.7}
+              style={styles.dpadBtn}
+              onPress={() => handleManualMove(3)}
             >
-              <div style={styles.settingsHeader}>
-                <div>
-                  <div style={styles.eyebrow}>APP PREFERENCES</div>
-                  <div style={styles.settingsTitle}>Settings</div>
-                </div>
-                <button
-                  type="button"
+              <Text style={styles.dpadBtnText}>◀</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              activeOpacity={0.7}
+              style={styles.dpadBtn}
+              onPress={() => handleManualMove(0)}
+            >
+              <Text style={styles.dpadBtnText}>▲</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              activeOpacity={0.7}
+              style={styles.dpadBtn}
+              onPress={() => handleManualMove(2)}
+            >
+              <Text style={styles.dpadBtnText}>▼</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              activeOpacity={0.7}
+              style={styles.dpadBtn}
+              onPress={() => handleManualMove(1)}
+            >
+              <Text style={styles.dpadBtnText}>▶</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* NATIVE ANDROID MODAL — SETTINGS */}
+        <Modal
+          visible={settingsOpen}
+          transparent
+          animationType="fade"
+          statusBarTranslucent
+          onRequestClose={() => setSettingsOpen(false)}
+        >
+          <TouchableOpacity
+            activeOpacity={1}
+            style={styles.modalBackdrop}
+            onPress={() => setSettingsOpen(false)}
+          >
+            <TouchableOpacity
+              activeOpacity={1}
+              style={styles.settingsModalCard}
+              onPress={() => {}}
+            >
+              <View style={styles.settingsHeader}>
+                <View>
+                  <Text style={styles.eyebrow}>APP PREFERENCES</Text>
+                  <Text style={styles.settingsTitle}>Settings</Text>
+                </View>
+                <TouchableOpacity
+                  activeOpacity={0.75}
                   style={styles.closeModalBtn}
-                  onClick={() => setSettingsOpen(false)}
-                  aria-label="Close Settings"
+                  onPress={() => setSettingsOpen(false)}
                 >
                   <CloseXIcon />
-                </button>
-              </div>
+                </TouchableOpacity>
+              </View>
 
-              <div style={styles.settingsRow}>
-                <div>
-                  <div style={styles.settingsItemTitle}>Background Groove</div>
-                  <div style={styles.settingsItemSub}>Current: {currentTrackLabel}</div>
-                </div>
-                <button
-                  type="button"
-                  style={{
-                    ...styles.settingTogglePill,
-                    ...(musicOn ? styles.settingToggleOn : {}),
-                  }}
-                  onClick={() => {
+              <View style={styles.settingsRow}>
+                <View style={styles.settingsTextCol}>
+                  <Text style={styles.settingsItemTitle}>Background Groove</Text>
+                  <Text style={styles.settingsItemSub}>Current: {currentTrackLabel}</Text>
+                </View>
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  style={[styles.settingTogglePill, musicOn && styles.settingToggleOn]}
+                  onPress={() => {
                     const next = !musicOn;
                     setMusicOn(next);
-                    soundEngine.setMusicEnabled(next);
+                    feedbackEngine.musicEnabled = next;
                     if (next) {
-                      soundEngine.lockTrackForLevel(screen, level);
-                      soundEngine.unlockAndSync(s.started && !s.ended);
-                      soundEngine.playClick();
+                      feedbackEngine.lockTrackForLevel(screen, level);
+                      feedbackEngine.playClick();
                     }
                   }}
                 >
-                  {musicOn ? 'ON' : 'OFF'}
-                </button>
-              </div>
+                  <Text
+                    style={[
+                      styles.settingToggleText,
+                      musicOn && styles.settingToggleTextOn,
+                    ]}
+                  >
+                    {musicOn ? 'ON' : 'OFF'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
 
-              <div style={styles.settingsRow}>
-                <div>
-                  <div style={styles.settingsItemTitle}>Sound Effects</div>
-                  <div style={styles.settingsItemSub}>Engine taps, fares & patrol alerts</div>
-                </div>
-                <button
-                  type="button"
-                  style={{
-                    ...styles.settingTogglePill,
-                    ...(sfxOn ? styles.settingToggleOn : {}),
-                  }}
-                  onClick={() => {
+              <View style={styles.settingsRow}>
+                <View style={styles.settingsTextCol}>
+                  <Text style={styles.settingsItemTitle}>Haptics & SFX</Text>
+                  <Text style={styles.settingsItemSub}>Engine taps, fares & patrol alerts</Text>
+                </View>
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  style={[styles.settingTogglePill, sfxOn && styles.settingToggleOn]}
+                  onPress={() => {
                     const next = !sfxOn;
                     setSfxOn(next);
-                    soundEngine.sfxEnabled = next;
-                    if (next) {
-                      soundEngine.unlockAndSync(s.started && !s.ended);
-                      soundEngine.playClick();
-                    }
+                    feedbackEngine.sfxEnabled = next;
+                    if (next) feedbackEngine.playClick();
                   }}
                 >
-                  {sfxOn ? 'ON' : 'MUTED'}
-                </button>
-              </div>
+                  <Text
+                    style={[
+                      styles.settingToggleText,
+                      sfxOn && styles.settingToggleTextOn,
+                    ]}
+                  >
+                    {sfxOn ? 'ON' : 'MUTED'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
 
-              <div style={styles.settingsRow}>
-                <div>
-                  <div style={styles.settingsItemTitle}>Groove Track</div>
-                  <div style={styles.settingsItemSub}>Cycle soundtrack style</div>
-                </div>
-                <button
-                  type="button"
+              <View style={styles.settingsRow}>
+                <View style={styles.settingsTextCol}>
+                  <Text style={styles.settingsItemTitle}>Groove Track</Text>
+                  <Text style={styles.settingsItemSub}>Cycle soundtrack style</Text>
+                </View>
+                <TouchableOpacity
+                  activeOpacity={0.8}
                   style={styles.cycleTrackBtn}
-                  onClick={() => {
-                    soundEngine.unlockAndSync(s.started && !s.ended);
-                    soundEngine.cycleTrack();
-                    soundEngine.playClick();
+                  onPress={() => {
+                    feedbackEngine.cycleTrack();
+                    feedbackEngine.playClick();
                   }}
                 >
-                  {currentTrackLabel}
-                </button>
-              </div>
+                  <Text style={styles.cycleTrackBtnText}>{currentTrackLabel}</Text>
+                </TouchableOpacity>
+              </View>
 
-              <div style={styles.breakdownDivider} />
+              <View style={styles.breakdownDivider} />
 
-              <button type="button" style={styles.resetDangerBtn} onClick={handleFullReset}>
-                RESET PROGRESS TO ROUTE 01 (R0)
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
+              <TouchableOpacity
+                activeOpacity={0.85}
+                style={styles.resetDangerBtn}
+                onPress={handleFullReset}
+              >
+                <Text style={styles.resetDangerBtnText}>RESET PROGRESS TO ROUTE 01 (R0)</Text>
+              </TouchableOpacity>
+            </TouchableOpacity>
+          </TouchableOpacity>
+        </Modal>
+      </View>
+    </SafeAreaView>
   );
 }
 
 /* ============================================================
-   STYLES — FRAMELESS UTHUTHO APP SURFACE (#000000, #111111, #1EA2B1)
+   STYLES — ANDROID NATIVE STYLESHEET (#000000, #111111, #1EA2B1)
    ============================================================ */
 
-const styles: Record<string, React.CSSProperties> = {
+const styles = StyleSheet.create({
   container: {
-    width: '100%',
-    height: '100dvh',
-    minHeight: 520,
+    flex: 1,
     backgroundColor: '#000000',
-    display: 'flex',
-    flexDirection: 'column',
-    fontFamily: 'Inter, system-ui, -apple-system, BlinkMacSystemFont, sans-serif',
-    color: '#ffffff',
-    overflow: 'hidden',
-    boxSizing: 'border-box',
   },
   inner: {
     flex: 1,
-    maxWidth: 640,
-    width: '100%',
-    margin: '0 auto',
-    padding: '12px 18px',
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 12,
-    boxSizing: 'border-box',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    gap: 10,
   },
   topBrandingWrapper: {
-    display: 'flex',
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    flexShrink: 0,
   },
   logoContainer: {
-    display: 'flex',
-    flexDirection: 'column',
     justifyContent: 'center',
   },
   logoTextRow: {
-    display: 'flex',
     flexDirection: 'row',
     alignItems: 'baseline',
   },
   logoText: {
     fontSize: 24,
-    fontWeight: 900,
+    fontWeight: '900',
     color: '#ffffff',
-    letterSpacing: -1,
-    lineHeight: '26px',
+    letterSpacing: -0.8,
+    lineHeight: 26,
   },
   logoDot: {
     fontSize: 28,
-    fontWeight: 900,
+    fontWeight: '900',
     color: '#1ea2b1',
     marginLeft: 1,
-    lineHeight: '26px',
+    lineHeight: 26,
   },
   moveSmarter: {
     fontSize: 10,
-    fontWeight: 800,
+    fontWeight: '800',
     color: '#999999',
     letterSpacing: 1.6,
     marginTop: 1,
   },
   headerRightGroup: {
-    display: 'flex',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
   routePill: {
     backgroundColor: '#111111',
-    border: '1px solid #222222',
+    borderWidth: 1,
+    borderColor: '#222222',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+  },
+  routePillText: {
     color: '#1ea2b1',
     fontSize: 11,
-    fontWeight: 900,
+    fontWeight: '900',
     letterSpacing: 1.1,
-    padding: '7px 12px',
-    borderRadius: 999,
   },
   rushPill: {
     backgroundColor: 'rgba(30, 162, 177, 0.2)',
     borderColor: '#1ea2b1',
+  },
+  rushPillText: {
     color: '#ffffff',
   },
   settingsTriggerBtn: {
-    display: 'inline-flex',
+    flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     height: 36,
-    padding: '0 13px',
+    paddingHorizontal: 12,
     borderRadius: 18,
     backgroundColor: '#111111',
-    border: '1px solid #222222',
-    color: '#ffffff',
-    fontSize: 11,
-    fontWeight: 800,
-    letterSpacing: 1,
-    cursor: 'pointer',
+    borderWidth: 1,
+    borderColor: '#222222',
   },
   settingsTriggerLabel: {
     color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1,
   },
 
-  /* PROMINENT THREE-PILLAR FOCUS BAR: FUEL, CASH, STREAK */
+  /* PROMINENT THREE-PILLAR FOCUS BAR */
   heroMetricsBar: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+    flexDirection: 'row',
     gap: 10,
-    flexShrink: 0,
   },
   heroMetricCard: {
-    position: 'relative',
+    flex: 1,
     overflow: 'hidden',
     backgroundColor: '#111111',
-    border: '1.5px solid #222222',
+    borderWidth: 1.5,
+    borderColor: '#222222',
     borderRadius: 18,
-    padding: '10px 14px',
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'flex-start',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     justifyContent: 'center',
     gap: 2,
-    transition: 'transform 0.14s ease, border-color 0.2s ease',
   },
   liquidFuelCard: {
     backgroundColor: '#0a1315',
@@ -4039,169 +3276,167 @@ const styles: Record<string, React.CSSProperties> = {
   },
   heroMetricLabel: {
     fontSize: 10,
-    fontWeight: 900,
+    fontWeight: '900',
     letterSpacing: 1.5,
     color: '#888888',
   },
   heroMetricValue: {
-    fontSize: 22,
-    fontWeight: 900,
-    lineHeight: '25px',
+    fontSize: 21,
+    fontWeight: '900',
+    lineHeight: 24,
     letterSpacing: -0.5,
     color: '#ffffff',
   },
+  streakValueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
 
-  /* FRAMELESS CANVAS — NO CARD BORDER OR ROUNDED BOX FRAME */
+  /* FRAMELESS CANVAS */
   framelessCanvas: {
-    position: 'relative',
     flex: 1,
-    minHeight: 0,
-    width: '100%',
     backgroundColor: '#000000',
     overflow: 'hidden',
-    touchAction: 'none',
-    userSelect: 'none',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 
   overlay: {
-    position: 'absolute',
-    inset: 0,
-    backgroundColor: 'rgba(0, 0, 0, 0.88)',
-    backdropFilter: 'blur(8px)',
-    display: 'flex',
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0, 0, 0, 0.90)',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 20,
+    padding: 18,
     zIndex: 10,
   },
   panel: {
     width: '100%',
     maxWidth: 350,
     backgroundColor: '#111111',
-    border: '1px solid #222222',
+    borderWidth: 1,
+    borderColor: '#222222',
     borderRadius: 28,
-    padding: 22,
-    display: 'flex',
-    flexDirection: 'column',
+    padding: 20,
     alignItems: 'center',
     gap: 10,
-    textAlign: 'center',
-    boxSizing: 'border-box',
   },
   patrolQuoteBox: {
     width: '100%',
     backgroundColor: '#000000',
-    border: '1px solid #1ea2b1',
+    borderWidth: 1,
+    borderColor: '#1ea2b1',
     borderRadius: 18,
-    padding: '12px 14px',
-    display: 'flex',
-    flexDirection: 'column',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
     gap: 5,
-    textAlign: 'left',
-    boxSizing: 'border-box',
   },
   patrolQuoteTag: {
     fontSize: 9,
-    fontWeight: 900,
+    fontWeight: '900',
     letterSpacing: 1.5,
     color: '#1ea2b1',
   },
   patrolQuoteText: {
     fontSize: 12,
-    lineHeight: '18px',
-    fontWeight: 600,
+    lineHeight: 18,
+    fontWeight: '600',
     color: '#ffffff',
   },
   summaryPanel: {
     width: '100%',
     maxWidth: 356,
     backgroundColor: '#111111',
-    border: '2px solid #1ea2b1',
+    borderWidth: 2,
+    borderColor: '#1ea2b1',
     borderRadius: 28,
     padding: 20,
-    display: 'flex',
-    flexDirection: 'column',
     alignItems: 'center',
     gap: 11,
-    textAlign: 'center',
-    boxSizing: 'border-box',
   },
   celebratePill: {
-    display: 'inline-flex',
+    flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     backgroundColor: '#1ea2b1',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  celebratePillText: {
     color: '#000000',
     fontSize: 10,
-    fontWeight: 900,
+    fontWeight: '900',
     letterSpacing: 1.4,
-    padding: '5px 12px',
-    borderRadius: 999,
   },
   summaryTitle: {
     fontSize: 28,
-    lineHeight: '30px',
-    fontWeight: 900,
+    lineHeight: 30,
+    fontWeight: '900',
     color: '#ffffff',
     letterSpacing: -0.6,
   },
   breakdownCard: {
     width: '100%',
     backgroundColor: '#000000',
-    border: '1px solid #222222',
+    borderWidth: 1,
+    borderColor: '#222222',
     borderRadius: 20,
-    padding: '12px 14px',
-    display: 'flex',
-    flexDirection: 'column',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
     gap: 8,
-    boxSizing: 'border-box',
   },
   breakdownRow: {
-    display: 'flex',
+    flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    fontSize: 11,
-    fontWeight: 800,
-    letterSpacing: 0.6,
   },
   breakdownLabel: {
     color: '#999999',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.6,
   },
   breakdownPos: {
     color: '#1ea2b1',
-    fontWeight: 900,
+    fontSize: 11,
+    fontWeight: '900',
   },
   breakdownNeg: {
     color: '#ff6b72',
-    fontWeight: 900,
+    fontSize: 11,
+    fontWeight: '900',
   },
   breakdownDivider: {
     height: 1,
     backgroundColor: '#222222',
-    margin: '2px 0',
+    marginVertical: 2,
   },
   breakdownTotalRow: {
-    display: 'flex',
+    flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    fontSize: 14,
-    fontWeight: 900,
   },
   breakdownTotalLabel: {
     color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '900',
     letterSpacing: 0.8,
   },
   breakdownTotalVal: {
     color: '#1ea2b1',
     fontSize: 16,
+    fontWeight: '900',
   },
   breakdownFootMeta: {
-    display: 'flex',
+    flexDirection: 'row',
     justifyContent: 'space-between',
-    fontSize: 10,
-    fontWeight: 800,
-    color: '#666666',
     paddingTop: 2,
+  },
+  breakdownFootText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#666666',
   },
   pitBarTrack: {
     width: '100%',
@@ -4212,197 +3447,202 @@ const styles: Record<string, React.CSSProperties> = {
     marginTop: 4,
   },
   pitBarFill: {
-    width: '100%',
+    width: '65%',
     height: '100%',
     backgroundColor: '#1ea2b1',
-    animation: 'progressSweep 1.4s linear infinite',
   },
   eyebrow: {
     fontSize: 10,
     letterSpacing: 2,
     color: '#1ea2b1',
-    fontWeight: 800,
-    textTransform: 'uppercase',
+    fontWeight: '800',
   },
   heroTitle: {
     fontSize: 28,
-    lineHeight: '30px',
+    lineHeight: 30,
     color: '#ffffff',
-    fontWeight: 900,
+    fontWeight: '900',
     textAlign: 'center',
     letterSpacing: -0.6,
+  },
+  heroTitleAccent: {
+    color: '#1ea2b1',
+    fontStyle: 'italic',
   },
   modalSub: {
     fontSize: 12,
     color: '#999999',
-    lineHeight: '18px',
+    lineHeight: 18,
     textAlign: 'center',
     maxWidth: 290,
   },
   savedProgressCard: {
     width: '100%',
     backgroundColor: '#000000',
-    border: '1px solid #1ea2b1',
+    borderWidth: 1,
+    borderColor: '#1ea2b1',
     borderRadius: 16,
-    padding: '10px 14px',
-    display: 'flex',
-    flexDirection: 'column',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     gap: 4,
-    boxSizing: 'border-box',
   },
   savedProgressLabel: {
     fontSize: 9,
-    fontWeight: 800,
+    fontWeight: '800',
     letterSpacing: 1.6,
     color: '#666666',
-    textAlign: 'left',
   },
   savedProgressRow: {
-    display: 'flex',
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
   savedProgressRoute: {
     fontSize: 13,
-    fontWeight: 900,
+    fontWeight: '900',
     color: '#ffffff',
   },
   savedProgressCash: {
     fontSize: 15,
-    fontWeight: 900,
+    fontWeight: '900',
     color: '#1ea2b1',
   },
   savedProgressMeta: {
     fontSize: 12,
-    fontWeight: 800,
+    fontWeight: '800',
     color: '#cccccc',
   },
   tutorialBox: {
     width: '100%',
-    maxHeight: 145,
-    overflowY: 'auto',
+    maxHeight: 135,
     backgroundColor: '#000000',
-    border: '1px solid #222222',
+    borderWidth: 1,
+    borderColor: '#222222',
     borderRadius: 18,
     padding: 12,
-    textAlign: 'left',
-    boxSizing: 'border-box',
   },
   tutorialHeading: {
     color: '#1ea2b1',
     fontSize: 10,
-    fontWeight: 800,
+    fontWeight: '800',
     letterSpacing: 1.8,
     marginBottom: 6,
   },
   tutorialLine: {
     color: '#cccccc',
     fontSize: 11,
-    lineHeight: '17px',
+    lineHeight: 17,
+    marginBottom: 2,
   },
   primaryBtn: {
     backgroundColor: '#1ea2b1',
+    borderRadius: 16,
+    paddingVertical: 13,
+    paddingHorizontal: 22,
+    minWidth: 230,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryBtnText: {
     color: '#000000',
     fontSize: 12,
-    fontWeight: 900,
+    fontWeight: '900',
     letterSpacing: 1,
-    border: 'none',
-    borderRadius: 16,
-    padding: '13px 22px',
-    minWidth: 220,
-    cursor: 'pointer',
+    textAlign: 'center',
   },
   altBtn: {
     backgroundColor: '#1a1a1a',
+    borderWidth: 1,
+    borderColor: '#222222',
+    borderRadius: 16,
+    paddingVertical: 11,
+    paddingHorizontal: 18,
+    minWidth: 230,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  altBtnText: {
     color: '#ffffff',
     fontSize: 11,
-    fontWeight: 800,
+    fontWeight: '800',
     letterSpacing: 0.7,
-    border: '1px solid #222222',
-    borderRadius: 16,
-    padding: '11px 18px',
-    minWidth: 220,
-    cursor: 'pointer',
+    textAlign: 'center',
+  },
+  disabledBtn: {
+    opacity: 0.45,
   },
   ghostBtn: {
-    backgroundColor: 'transparent',
-    border: 'none',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+  },
+  ghostBtnText: {
     color: '#666666',
     fontSize: 11,
-    fontWeight: 700,
+    fontWeight: '700',
     letterSpacing: 1,
-    padding: '6px 12px',
-    cursor: 'pointer',
   },
   footerRow: {
-    height: 38,
-    flexShrink: 0,
-    display: 'flex',
+    height: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: '0 2px',
+    paddingHorizontal: 2,
   },
   hintText: {
+    flex: 1,
     color: '#666666',
     fontSize: 10,
-    fontWeight: 800,
-    letterSpacing: 1.3,
+    fontWeight: '800',
+    letterSpacing: 1.2,
+    marginRight: 8,
   },
   dpadRow: {
-    display: 'flex',
     flexDirection: 'row',
     gap: 8,
   },
   dpadBtn: {
-    width: 36,
-    height: 32,
+    width: 40,
+    height: 36,
     borderRadius: 12,
     backgroundColor: '#111111',
-    border: '1px solid #222222',
-    color: '#1ea2b1',
-    fontSize: 12,
-    fontWeight: 900,
-    display: 'flex',
+    borderWidth: 1,
+    borderColor: '#222222',
     alignItems: 'center',
     justifyContent: 'center',
-    cursor: 'pointer',
-    padding: 0,
+  },
+  dpadBtnText: {
+    color: '#1ea2b1',
+    fontSize: 13,
+    fontWeight: '900',
   },
 
-  /* SETTINGS MODAL STYLES */
+  /* SETTINGS MODAL */
   modalBackdrop: {
-    position: 'fixed',
-    inset: 0,
-    backgroundColor: 'rgba(0, 0, 0, 0.82)',
-    backdropFilter: 'blur(8px)',
-    display: 'flex',
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.85)',
     alignItems: 'center',
     justifyContent: 'center',
     padding: 20,
-    zIndex: 50,
   },
   settingsModalCard: {
     width: '100%',
     maxWidth: 360,
     backgroundColor: '#111111',
-    border: '1.5px solid #1ea2b1',
+    borderWidth: 1.5,
+    borderColor: '#1ea2b1',
     borderRadius: 28,
     padding: 22,
-    display: 'flex',
-    flexDirection: 'column',
     gap: 14,
-    boxSizing: 'border-box',
   },
   settingsHeader: {
-    display: 'flex',
+    flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
   },
   settingsTitle: {
     fontSize: 22,
-    fontWeight: 900,
+    fontWeight: '900',
     color: '#ffffff',
     letterSpacing: -0.4,
   },
@@ -4411,26 +3651,29 @@ const styles: Record<string, React.CSSProperties> = {
     height: 34,
     borderRadius: 17,
     backgroundColor: '#000000',
-    border: '1px solid #222222',
-    display: 'flex',
+    borderWidth: 1,
+    borderColor: '#222222',
     alignItems: 'center',
     justifyContent: 'center',
-    cursor: 'pointer',
-    padding: 0,
   },
   settingsRow: {
-    display: 'flex',
+    flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: 12,
     backgroundColor: '#000000',
-    border: '1px solid #222222',
+    borderWidth: 1,
+    borderColor: '#222222',
     borderRadius: 18,
-    padding: '12px 14px',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  settingsTextCol: {
+    flex: 1,
   },
   settingsItemTitle: {
     fontSize: 13,
-    fontWeight: 800,
+    fontWeight: '800',
     color: '#ffffff',
   },
   settingsItemSub: {
@@ -4440,42 +3683,55 @@ const styles: Record<string, React.CSSProperties> = {
   },
   settingTogglePill: {
     minWidth: 74,
-    padding: '8px 14px',
+    paddingVertical: 8,
+    paddingHorizontal: 14,
     borderRadius: 14,
     backgroundColor: '#1a1a1a',
-    border: '1px solid #333333',
-    color: '#999999',
-    fontSize: 11,
-    fontWeight: 900,
-    letterSpacing: 0.8,
-    cursor: 'pointer',
+    borderWidth: 1,
+    borderColor: '#333333',
+    alignItems: 'center',
   },
   settingToggleOn: {
     backgroundColor: '#1ea2b1',
     borderColor: '#1ea2b1',
+  },
+  settingToggleText: {
+    color: '#999999',
+    fontSize: 11,
+    fontWeight: '900',
+    letterSpacing: 0.8,
+  },
+  settingToggleTextOn: {
     color: '#000000',
   },
   cycleTrackBtn: {
-    padding: '8px 12px',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
     borderRadius: 14,
     backgroundColor: '#111111',
-    border: '1px solid #1ea2b1',
+    borderWidth: 1,
+    borderColor: '#1ea2b1',
+  },
+  cycleTrackBtnText: {
     color: '#1ea2b1',
     fontSize: 10,
-    fontWeight: 900,
+    fontWeight: '900',
     letterSpacing: 0.9,
-    cursor: 'pointer',
   },
   resetDangerBtn: {
     width: '100%',
-    padding: '12px 16px',
+    paddingVertical: 13,
+    paddingHorizontal: 16,
     borderRadius: 16,
     backgroundColor: '#1c0f12',
-    border: '1px solid #ff6b72',
+    borderWidth: 1,
+    borderColor: '#ff6b72',
+    alignItems: 'center',
+  },
+  resetDangerBtnText: {
     color: '#ff858b',
     fontSize: 11,
-    fontWeight: 900,
+    fontWeight: '900',
     letterSpacing: 1,
-    cursor: 'pointer',
   },
-};
+});

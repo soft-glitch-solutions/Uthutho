@@ -19,17 +19,12 @@ import * as Location from 'expo-location';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  Activity,
   ChevronRight,
   CloudSun,
   Bus,
   Footprints,
-  Info,
-  LocateFixed,
   Menu,
   Navigation,
-  Radar,
-  RefreshCw,
   Search,
   Toilet,
   Train,
@@ -45,6 +40,7 @@ import SimpleDebugPanel from '@/components/debug/SimpleDebugPanel';
 import RateTripModal from '@/components/home/RateTripModal';
 import SearchOverlay from '@/components/home/SearchOverlay';
 import StopRoutesSheet from '@/components/home/StopRoutesSheet';
+import HomeMapControls, { HomeMapLayerToggles } from '@/components/home/HomeMapControls';
 import WazeHomeMap, { HomeMapHub, HomeMapStop, MapViewport } from '@/components/home/WazeHomeMap';
 import { useJourneyContext } from '@/context/JourneyContext';
 import { useJourneyData } from '@/components/journey/hooks/useJourneyData';
@@ -199,10 +195,10 @@ export default function HomeScreen() {
   const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(null);
   const [isCardDismissed, setIsCardDismissed] = useState(true);
   const [showAllPerimeters, setShowAllPerimeters] = useState(true);
-  const [showTraffic, setShowTraffic] = useState(true);
-  const [showRestrooms, setShowRestrooms] = useState(true);
-  const [showWifi, setShowWifi] = useState(true);
-  const [showIncidents, setShowIncidents] = useState(true);
+  const [showTraffic, setShowTraffic] = useState(false);
+  const [showRestrooms, setShowRestrooms] = useState(false);
+  const [showWifi, setShowWifi] = useState(false);
+  const [showIncidents, setShowIncidents] = useState(false);
   const [osmAmenities, setOsmAmenities] = useState<OsmAmenityPin[]>([]);
   const [osmIncidents, setOsmIncidents] = useState<RoadIncidentPin[]>([]);
   const [communityIncidents, setCommunityIncidents] = useState<RoadIncidentPin[]>([]);
@@ -1424,133 +1420,42 @@ export default function HomeScreen() {
             </View>
           )}
 
-          {/* Compact Map Layer Toggles: Live Traffic, OSM Restrooms & WiFi, Road Closures & Accidents */}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.layerBarContent}
-          >
-            <TouchableOpacity
-              onPress={() => setShowTraffic((prev) => !prev)}
-              style={[
-                styles.layerChip,
-                {
-                  backgroundColor: showTraffic ? '#10b981' : surfaceBg,
-                  borderColor: showTraffic ? '#10b981' : colors.border,
-                },
-              ]}
-            >
-              <Activity size={13} color={showTraffic ? '#ffffff' : '#10b981'} />
-              <Text style={[styles.layerChipText, { color: showTraffic ? '#ffffff' : colors.text }]}>
-                Traffic
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => setShowRestrooms((prev) => !prev)}
-              style={[
-                styles.layerChip,
-                {
-                  backgroundColor: showRestrooms ? '#6366f1' : surfaceBg,
-                  borderColor: showRestrooms ? '#6366f1' : colors.border,
-                },
-              ]}
-            >
-              <Toilet size={13} color={showRestrooms ? '#ffffff' : '#6366f1'} />
-              <Text style={[styles.layerChipText, { color: showRestrooms ? '#ffffff' : colors.text }]}>
-                Restrooms{restroomCount > 0 ? ` (${restroomCount})` : ''}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => setShowWifi((prev) => !prev)}
-              style={[
-                styles.layerChip,
-                {
-                  backgroundColor: showWifi ? '#06b6d4' : surfaceBg,
-                  borderColor: showWifi ? '#06b6d4' : colors.border,
-                },
-              ]}
-            >
-              <Wifi size={13} color={showWifi ? '#ffffff' : '#06b6d4'} />
-              <Text style={[styles.layerChipText, { color: showWifi ? '#ffffff' : colors.text }]}>
-                WiFi{wifiCount > 0 ? ` (${wifiCount})` : ''}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => setShowIncidents((prev) => !prev)}
-              style={[
-                styles.layerChip,
-                {
-                  backgroundColor: showIncidents ? '#ef4444' : surfaceBg,
-                  borderColor: showIncidents ? '#ef4444' : colors.border,
-                },
-              ]}
-            >
-              <TriangleAlert size={13} color={showIncidents ? '#ffffff' : '#ef4444'} />
-              <Text style={[styles.layerChipText, { color: showIncidents ? '#ffffff' : colors.text }]}>
-                Alerts{incidentCount > 0 ? ` (${incidentCount})` : ''}
-              </Text>
-            </TouchableOpacity>
-          </ScrollView>
+          <HomeMapLayerToggles
+            surfaceBg={surfaceBg}
+            borderColor={colors.border}
+            textColor={colors.text}
+            showTraffic={showTraffic}
+            showRestrooms={showRestrooms}
+            showWifi={showWifi}
+            showIncidents={showIncidents}
+            restroomCount={restroomCount}
+            wifiCount={wifiCount}
+            incidentCount={incidentCount}
+            onToggleTraffic={() => setShowTraffic((prev) => !prev)}
+            onToggleRestrooms={() => setShowRestrooms((prev) => !prev)}
+            onToggleWifi={() => setShowWifi((prev) => !prev)}
+            onToggleIncidents={() => setShowIncidents((prev) => !prev)}
+          />
         </View>
 
-        {/* Right Floating Waze Map Controls */}
-        <View
-          style={[
-            styles.rightControls,
-            { top: topOverlayOffset + 156 },
-          ]}
-          pointerEvents="box-none"
-        >
-          <TouchableOpacity
-            style={[styles.mapControlBtn, { backgroundColor: surfaceBg, borderColor: colors.border }]}
-            onPress={() => Alert.alert(
-              'Map legend',
-              activeJourney
-                ? 'Orange pin: current route stop\nTeal pin: upcoming stop\nGray pin: passed stop\nTraffic overlay: green smooth, amber moderate, red heavy\nRed/Orange triangles: accidents, road closures & commuter alerts'
-                : 'Teal pin: public transport stop (green ring = 100m start zone)\nPurple pin: transport hub — tap to see its routes\nOrange dot: searched Google Place\nIndigo WC pin: OpenStreetMap restroom\nCyan WiFi pin: OpenStreetMap WiFi location\nRed/Orange triangle: road closure, roadworks or accident\nTraffic overlay: green smooth, amber moderate, red delayed'
-            )}
-            accessibilityLabel="Map legend information"
-          >
-            <Info size={20} color={colors.primary} />
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.mapControlBtn, { backgroundColor: surfaceBg, borderColor: colors.border }]}
-            onPress={() => setRecenterNonce((n) => n + 1)}
-            accessibilityLabel="Recenter on my location"
-          >
-            <LocateFixed size={20} color={colors.primary} />
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[
-              styles.mapControlBtn,
-              {
-                backgroundColor: showAllPerimeters ? colors.primary : surfaceBg,
-                borderColor: showAllPerimeters ? colors.primary : colors.border,
-              },
-            ]}
-            onPress={() => setShowAllPerimeters((prev) => !prev)}
-            accessibilityLabel="Toggle 100m start perimeters"
-          >
-            <Radar size={20} color={showAllPerimeters ? '#ffffff' : colors.text} />
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.mapControlBtn, { backgroundColor: surfaceBg, borderColor: colors.border }]}
-            onPress={handleRefreshAll}
-            accessibilityLabel="Refresh stops and location"
-          >
-            {isStopsLoading || isLayersLoading ? (
-              <ActivityIndicator size="small" color={colors.primary} />
-            ) : (
-              <RefreshCw size={18} color={colors.text} />
-            )}
-          </TouchableOpacity>
-        </View>
+        <HomeMapControls
+          surfaceBg={surfaceBg}
+          borderColor={colors.border}
+          textColor={colors.text}
+          accentColor={colors.primary}
+          top={topOverlayOffset + 156}
+          showAllPerimeters={showAllPerimeters}
+          isRefreshing={isStopsLoading || isLayersLoading}
+          onShowLegend={() => Alert.alert(
+            'Map legend',
+            activeJourney
+              ? 'Orange pin: current route stop\nTeal pin: upcoming stop\nGray pin: passed stop\nTraffic overlay: green smooth, amber moderate, red heavy\nRed/Orange triangles: accidents, road closures & commuter alerts'
+              : 'Teal pin: public transport stop (green ring = 100m start zone)\nPurple pin: transport hub — tap to see its routes\nOrange dot: searched Google Place\nIndigo WC pin: OpenStreetMap restroom\nCyan WiFi pin: OpenStreetMap WiFi location\nRed/Orange triangle: road closure, roadworks or accident\nTraffic overlay: green smooth, amber moderate, red delayed'
+          )}
+          onRecenter={() => setRecenterNonce((n) => n + 1)}
+          onTogglePerimeters={() => setShowAllPerimeters((prev) => !prev)}
+          onRefresh={handleRefreshAll}
+        />
 
         {/* Bottom Floating Waze-style Stop Dock */}
         <View
@@ -2240,28 +2145,6 @@ const styles = StyleSheet.create({
     elevation: 6,
   },
   weatherText: { fontSize: 12, fontWeight: '700' },
-  layerBarContent: {
-    gap: 7,
-    paddingVertical: 1,
-  },
-  layerChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 16,
-    borderWidth: 1,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.14,
-    shadowRadius: 5,
-    elevation: 4,
-  },
-  layerChipText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
   legendDot: {
     width: 9,
     height: 9,
@@ -2281,25 +2164,6 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontSize: 11,
     fontWeight: '700',
-  },
-  rightControls: {
-    position: 'absolute',
-    right: 14,
-    gap: 10,
-    zIndex: 20,
-  },
-  mapControlBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
-    elevation: 7,
   },
   hubModalBackdrop: {
     flex: 1,

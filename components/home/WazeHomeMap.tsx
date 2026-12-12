@@ -88,6 +88,11 @@ const READY_GREEN = '#10b981';
 const RAIL_PINK = '#d74da7';
 const HIGHWAY_ORANGE = '#f18f01';
 
+function getStopMarkerSize(zoom: number, selected: boolean): number {
+  const normalSize = Math.max(12, Math.min(34, 12 + (zoom - 8) * 3));
+  return Math.round(Math.min(selected ? 44 : 34, normalSize + (selected ? 8 : 0)));
+}
+
 const WAZE_DARK_MAP_STYLE = [
   { elementType: 'geometry', stylers: [{ color: '#0d1417' }] },
   { elementType: 'labels.icon', stylers: [{ visibility: 'off' }] },
@@ -270,6 +275,7 @@ function createStopPinSvg(options: {
   waitingCount: number;
   isDark: boolean;
   journeyStatus?: HomeMapStop['journeyStatus'];
+  size?: number;
 }): string {
   const { selected, inside, waitingCount, isDark, journeyStatus } = options;
   const fill = journeyStatus === 'current'
@@ -280,10 +286,10 @@ function createStopPinSvg(options: {
         ? UTHUTHO_TEAL
         : inside ? READY_GREEN : UTHUTHO_TEAL;
   const stroke = selected ? '#ffffff' : isDark ? '#0d1417' : '#ffffff';
-  const size = selected ? 44 : 34;
-  const radius = selected ? 16 : 12;
+  const size = options.size ?? (selected ? 44 : 34);
+  const radius = size * 0.36;
   const badge =
-    waitingCount > 0
+    waitingCount > 0 && size >= 24
       ? `<circle cx="${size - 7}" cy="7" r="7" fill="#ef4444" stroke="#ffffff" stroke-width="1.5"/>
          <text x="${size - 7}" y="10" text-anchor="middle" font-family="Arial,sans-serif" font-size="8" font-weight="bold" fill="#ffffff">${waitingCount > 9 ? '9+' : waitingCount}</text>`
       : '';
@@ -293,7 +299,7 @@ function createStopPinSvg(options: {
       ${selected ? `<circle cx="${size / 2}" cy="${size / 2}" r="${radius + 5}" fill="${fill}" fill-opacity="0.28" />` : ''}
       <circle cx="${size / 2}" cy="${size / 2}" r="${radius}" fill="${fill}" stroke="${stroke}" stroke-width="${selected ? 3 : 2.2}" />
       <polygon points="${size / 2 - 5},${size / 2 + radius - 3} ${size / 2 + 5},${size / 2 + radius - 3} ${size / 2},${size / 2 + radius + 5}" fill="${fill}" />
-      <circle cx="${size / 2}" cy="${size / 2}" r="${selected ? 5 : 4}" fill="#ffffff" />
+      <circle cx="${size / 2}" cy="${size / 2}" r="${Math.max(2.5, size * 0.12)}" fill="#ffffff" />
       ${badge}
     </svg>
   `.trim();
@@ -358,7 +364,7 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
   recenterNonce,
   focusStopNonce,
   showAllPerimeters,
-  showTraffic = true,
+  showTraffic = false,
 }) => {
   const { colors, isDark } = useTheme();
   const apiKey = getHomeMapApiKey();
@@ -395,6 +401,7 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
   const [mapsReady, setMapsReady] = useState(false);
   const [useFallbackMap, setUseFallbackMap] = useState(false);
   const [googleAuthWarning, setGoogleAuthWarning] = useState<string | null>(null);
+  const [mapZoom, setMapZoom] = useState(15);
 
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
@@ -512,6 +519,7 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
         const bounds = map.getBounds?.();
         const center = map.getCenter?.();
         const zoom = map.getZoom?.() ?? 15;
+        setMapZoom((previousZoom) => previousZoom === zoom ? previousZoom : zoom);
         if (bounds && center && onViewportChangeRef.current) {
           const ne = bounds.getNorthEast();
           const sw = bounds.getSouthWest();
@@ -893,6 +901,7 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
 
       stops.forEach((stop, index) => {
         const isSelected = stop.id === selectedStopId;
+        const pinSize = getStopMarkerSize(mapZoom, isSelected);
         const shouldShowCircle =
           isSelected || stop.isWithinPerimeter || (showAllPerimeters && index < 25);
 
@@ -907,8 +916,8 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
           waitingCount: stop.waitingCount,
           isDark,
           journeyStatus: stop.journeyStatus,
+          size: pinSize,
         });
-        const pinSize = isSelected ? 44 : 34;
 
         const existing = stopOverlaysRef.current.get(stop.id);
         if (existing) {
@@ -991,7 +1000,7 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
       console.warn('Google Maps overlay error, switching to fallback map:', err);
       setUseFallbackMap(true);
     }
-  }, [stops, selectedStopId, userLocation, showAllPerimeters, isDark, mapsReady, useFallbackMap]);
+  }, [stops, selectedStopId, userLocation, showAllPerimeters, isDark, mapZoom, mapsReady, useFallbackMap]);
 
   const journeyPathKey = journeyPath.map((point) => `${point.latitude},${point.longitude}`).join('|');
   useEffect(() => {
@@ -1189,6 +1198,8 @@ function buildLeafletHtml(isDark: boolean): string {
       justify-content: center;
       box-shadow: 0 4px 12px rgba(0,0,0,0.35);
       position: relative;
+      transform: scale(var(--stop-pin-scale, 1));
+      transform-origin: center;
       transition: transform 0.15s ease;
     }
     .stop-pin-dot {
@@ -1246,6 +1257,14 @@ function buildLeafletHtml(isDark: boolean): string {
     let journeyRouteRequest = 0;
     let lastJourneyFitKey = '';
     let userAnimationFrame = null;
+
+    function updateStopPinScale() {
+      const scale = Math.max(0.45, Math.min(1.25, 0.45 + (map.getZoom() - 8) * 0.1));
+      document.documentElement.style.setProperty('--stop-pin-scale', String(scale));
+    }
+
+    map.on('zoomend', updateStopPinScale);
+    updateStopPinScale();
 
     function postToHost(payload) {
       const msg = JSON.stringify(payload);
@@ -1662,6 +1681,8 @@ function buildMobileGoogleHtml(apiKey: string, isDark: boolean): string {
     let hasCentered = false;
     let lastFocusKey = null;
     let pendingState = null;
+    let lastMapState = null;
+    let lastMarkerZoom = 14;
     let journeyRouteKey = '';
     let journeyRouteRequest = 0;
     let lastJourneyFitKey = '';
@@ -1682,14 +1703,14 @@ function buildMobileGoogleHtml(apiKey: string, isDark: boolean): string {
       return 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg);
     }
 
-    function makeStopSvg(selected, inside, waitingCount, journeyStatus) {
+    function makeStopSvg(selected, inside, waitingCount, journeyStatus, sizeOverride) {
       const fill = journeyStatus === 'current' ? '${HIGHWAY_ORANGE}'
         : journeyStatus === 'passed' ? '#64748b'
         : journeyStatus === 'upcoming' ? '${UTHUTHO_TEAL}'
         : inside ? '${READY_GREEN}' : '${UTHUTHO_TEAL}';
-      const size = selected ? 42 : 32;
-      const r = selected ? 15 : 11;
-      const badge = waitingCount > 0
+      const size = sizeOverride || (selected ? 42 : 32);
+      const r = size * 0.36;
+      const badge = waitingCount > 0 && size >= 24
         ? '<circle cx="' + (size - 7) + '" cy="7" r="7" fill="#ef4444" stroke="#fff" stroke-width="1.5"/>' +
           '<text x="' + (size - 7) + '" y="10" text-anchor="middle" font-size="8" font-weight="bold" fill="#fff">' +
           (waitingCount > 9 ? '9+' : waitingCount) + '</text>'
@@ -1697,9 +1718,14 @@ function buildMobileGoogleHtml(apiKey: string, isDark: boolean): string {
       const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + size + '" height="' + (size + 8) + '" viewBox="0 0 ' + size + ' ' + (size + 8) + '">' +
         (selected ? '<circle cx="' + (size / 2) + '" cy="' + (size / 2) + '" r="' + (r + 5) + '" fill="' + fill + '" fill-opacity="0.25"/>' : '') +
         '<circle cx="' + (size / 2) + '" cy="' + (size / 2) + '" r="' + r + '" fill="' + fill + '" stroke="#ffffff" stroke-width="' + (selected ? 3 : 2) + '"/>' +
-        '<circle cx="' + (size / 2) + '" cy="' + (size / 2) + '" r="4.5" fill="#ffffff"/>' +
+        '<circle cx="' + (size / 2) + '" cy="' + (size / 2) + '" r="' + Math.max(2.5, size * 0.12) + '" fill="#ffffff"/>' +
         badge + '</svg>';
       return 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg);
+    }
+
+    function getStopMarkerSize(zoom, selected) {
+      const normalSize = Math.max(12, Math.min(32, 12 + (zoom - 8) * 2.5));
+      return Math.round(Math.min(selected ? 42 : 32, normalSize + (selected ? 8 : 0)));
     }
 
     function updateJourneyRoute(state) {
@@ -1804,10 +1830,14 @@ function buildMobileGoogleHtml(apiKey: string, isDark: boolean): string {
         clickableIcons: false
       });
       trafficLayer = new google.maps.TrafficLayer();
-      trafficLayer.setMap(map);
       map.addListener('idle', function() {
         const b = map.getBounds();
         const c = map.getCenter();
+        const zoom = map.getZoom() || 14;
+        if (zoom !== lastMarkerZoom && lastMapState) {
+          lastMarkerZoom = zoom;
+          window.updateMapState(lastMapState);
+        }
         if (b && c) {
           const ne = b.getNorthEast();
           const sw = b.getSouthWest();
@@ -1836,8 +1866,9 @@ function buildMobileGoogleHtml(apiKey: string, isDark: boolean): string {
         pendingState = state;
         return;
       }
+      lastMapState = state;
       if (trafficLayer) {
-        trafficLayer.setMap(state.showTraffic !== false ? map : null);
+        trafficLayer.setMap(state.showTraffic ? map : null);
       }
       if (state.userLocation) {
         const pos = { lat: state.userLocation.lat, lng: state.userLocation.lng };
@@ -1955,13 +1986,13 @@ function buildMobileGoogleHtml(apiKey: string, isDark: boolean): string {
         const isSelected = stop.id === state.selectedStopId;
         const isInside = !!stop.isWithinPerimeter;
         const color = isInside ? '${READY_GREEN}' : '${UTHUTHO_TEAL}';
-        const size = isSelected ? 42 : 32;
+        const size = getStopMarkerSize(map.getZoom() || 14, isSelected);
         const showCircle = isSelected || isInside || (state.showAllPerimeters && index < 25);
 
         if (stopOverlays[stop.id]) {
           stopOverlays[stop.id].marker.setPosition({ lat: stop.latitude, lng: stop.longitude });
           stopOverlays[stop.id].marker.setIcon({
-            url: makeStopSvg(isSelected, isInside, stop.waitingCount, stop.journeyStatus),
+            url: makeStopSvg(isSelected, isInside, stop.waitingCount, stop.journeyStatus, size),
             scaledSize: new google.maps.Size(size, size + 8),
             anchor: new google.maps.Point(size / 2, size / 2 + 4)
           });
@@ -1980,7 +2011,7 @@ function buildMobileGoogleHtml(apiKey: string, isDark: boolean): string {
             map: map,
             zIndex: isSelected ? 900 : isInside ? 700 : 500,
             icon: {
-              url: makeStopSvg(isSelected, isInside, stop.waitingCount, stop.journeyStatus),
+              url: makeStopSvg(isSelected, isInside, stop.waitingCount, stop.journeyStatus, size),
               scaledSize: new google.maps.Size(size, size + 8),
               anchor: new google.maps.Point(size / 2, size / 2 + 4)
             }
@@ -2182,7 +2213,7 @@ const WazeLeafletMap: React.FC<WazeHomeMapProps> = ({
   recenterNonce,
   focusStopNonce,
   showAllPerimeters,
-  showTraffic = true,
+  showTraffic = false,
 }) => {
   const { colors, isDark } = useTheme();
   const webViewRef = useRef<any>(null);
@@ -2416,11 +2447,12 @@ const NativeMobileHomeMap: React.FC<WazeHomeMapProps> = ({
   recenterNonce,
   focusStopNonce,
   showAllPerimeters,
-  showTraffic = true,
+  showTraffic = false,
 }) => {
   const { colors, isDark } = useTheme();
   const mapRef = useRef<any>(null);
   const [ready, setReady] = useState(false);
+  const [mapZoom, setMapZoom] = useState(15);
   const lastFocusKeyRef = useRef<string | null>(null);
   const lastJourneyFitKeyRef = useRef<string | null>(null);
 
@@ -2513,13 +2545,14 @@ const NativeMobileHomeMap: React.FC<WazeHomeMapProps> = ({
   }, [focusStopNonce, ready]);
 
   const handleRegionChangeComplete = (region: any) => {
-    if (!onViewportChange) return;
-    onViewportChange({
+    const zoom = Math.round(Math.log2(360 / region.longitudeDelta));
+    setMapZoom((previousZoom) => previousZoom === zoom ? previousZoom : zoom);
+    onViewportChange?.({
       north: region.latitude + region.latitudeDelta / 2,
       south: region.latitude - region.latitudeDelta / 2,
       east: region.longitude + region.longitudeDelta / 2,
       west: region.longitude - region.longitudeDelta / 2,
-      zoom: Math.round(Math.log2(360 / region.longitudeDelta)),
+      zoom,
       center: { lat: region.latitude, lng: region.longitude },
     });
   };
@@ -2678,6 +2711,7 @@ const NativeMobileHomeMap: React.FC<WazeHomeMapProps> = ({
 
         {stops.map((stop) => {
           const isSelected = stop.id === selectedStopId;
+          const markerSize = getStopMarkerSize(mapZoom, isSelected);
           const pinColor =
             stop.journeyStatus === 'current'
               ? HIGHWAY_ORANGE
@@ -2698,10 +2732,32 @@ const NativeMobileHomeMap: React.FC<WazeHomeMapProps> = ({
                   ? `${stop.waitingCount} waiting • ${stop.walkingMinutes} min walk`
                   : `${stop.walkingMinutes} min walk`
               }
-              pinColor={pinColor}
+              anchor={{ x: 0.5, y: 0.5 }}
               zIndex={isSelected ? 900 : stop.isWithinPerimeter ? 700 : 500}
               onPress={() => onSelectStop(stop.id)}
-            />
+            >
+              <View
+                style={{
+                  width: markerSize,
+                  height: markerSize,
+                  borderRadius: markerSize / 2,
+                  backgroundColor: pinColor,
+                  borderWidth: markerSize < 20 ? 1 : 2,
+                  borderColor: '#ffffff',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <View
+                  style={{
+                    width: Math.max(3, markerSize * 0.24),
+                    height: Math.max(3, markerSize * 0.24),
+                    borderRadius: markerSize,
+                    backgroundColor: '#ffffff',
+                  }}
+                />
+              </View>
+            </Marker>
           );
         })}
 
@@ -2798,4 +2854,4 @@ const styles = StyleSheet.create({
   },
 });
 
-export default WazeHomeMap;
+export default WazeHomeMap; 
