@@ -1,5 +1,5 @@
 import { Tabs } from 'expo-router';
-import { House, User, Rss, Route, WalletCards, Search, Map } from 'lucide-react-native';
+import { House, User, Rss, Bus, WalletCards, Search, Map } from 'lucide-react-native';
 import { View, Text, Dimensions, Pressable, Image, Platform } from 'react-native';
 import Animated, {
   useSharedValue,
@@ -366,6 +366,14 @@ const DesktopTopNavBar = ({ state, descriptors, navigation, colors, unreadCount 
 // Custom Floating Tab Bar for Mobile
 const FloatingTabBar = ({ state, descriptors, navigation, colors, unreadCount }) => {
   const { refs } = useTutorial();
+  const activeTabIndex =
+    state.routes
+      .slice(0, state.index + 1)
+      .filter((route) => {
+        const { options } = descriptors[route.key];
+        return options.href !== null && Boolean(options.tabBarIcon);
+      }).length - 1;
+
   return (
     <AnimatedView
       style={{
@@ -392,7 +400,7 @@ const FloatingTabBar = ({ state, descriptors, navigation, colors, unreadCount })
       }}
     >
       {/* Floating Background Indicator */}
-      <FloatingBackground activeIndex={state.index} colors={colors} />
+      <FloatingBackground activeIndex={activeTabIndex} colors={colors} />
 
       {state.routes.map((route, index) => {
         const { options } = descriptors[route.key];
@@ -405,7 +413,7 @@ const FloatingTabBar = ({ state, descriptors, navigation, colors, unreadCount })
         if (route.name === 'home') tabRef = refs.homeTabRef;
         if (route.name === 'feeds') tabRef = refs.feedsTabRef;
         if (route.name === 'tracker') tabRef = refs.trackerTabRef;
-        if (route.name === 'routes') tabRef = refs.plannerTabRef;
+        if (route.name === 'services') tabRef = refs.servicesTabRef;
 
         const onPress = () => {
           const event = navigation.emit({
@@ -586,12 +594,19 @@ export default function EnhancedTabLayout() {
         />
 
         <Tabs.Screen
-          name="routes"
+          name="services"
           options={{
-            title: 'Planner',
+            title: 'Services',
             tabBarIcon: ({ color, size, focused }) => (
-              <Route color={color} size={size} />
+              <Bus color={color} size={size} />
             ),
+          }}
+        />
+
+        <Tabs.Screen
+          name="game"
+          options={{
+            href: null,
           }}
         />
 

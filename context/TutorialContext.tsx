@@ -2,25 +2,25 @@ import React, { createContext, useContext, useState, useRef, ReactNode } from 'r
 import { View } from 'react-native';
 
 export interface TutorialRefs {
-  headerRef?: React.RefObject<View>;
-  nearbyRef?: React.RefObject<View>;
-  servicesRef?: React.RefObject<View>;
-  favoritesRef?: React.RefObject<View>;
-  gamificationRef?: React.RefObject<View>;
+  headerRef?: React.RefObject<View | null>;
+  nearbyRef?: React.RefObject<View | null>;
+  servicesRef?: React.RefObject<View | null>;
+  favoritesRef?: React.RefObject<View | null>;
+  gamificationRef?: React.RefObject<View | null>;
   // Tab Bar Refs
-  homeTabRef?: React.RefObject<View>;
-  feedsTabRef?: React.RefObject<View>;
-  trackerTabRef?: React.RefObject<View>;
-  plannerTabRef?: React.RefObject<View>;
+  homeTabRef?: React.RefObject<View | null>;
+  feedsTabRef?: React.RefObject<View | null>;
+  trackerTabRef?: React.RefObject<View | null>;
+  servicesTabRef?: React.RefObject<View | null>;
   // Screen elements
-  trackerActionsRef?: React.RefObject<View>;
-  feedsContentRef?: React.RefObject<View>;
-  awardsTabRef?: React.RefObject<View>;
+  trackerActionsRef?: React.RefObject<View | null>;
+  feedsContentRef?: React.RefObject<View | null>;
+  awardsTabRef?: React.RefObject<View | null>;
 }
 
 interface TutorialContextType {
   refs: TutorialRefs;
-  registerRef: (key: keyof TutorialRefs, ref: React.RefObject<View>) => void;
+  registerRef: (key: keyof TutorialRefs, ref: React.RefObject<View | null>) => void;
   showTutorial: boolean;
   setShowTutorial: (show: boolean) => void;
   showStreakOverlay: boolean;
@@ -52,13 +52,13 @@ export function TutorialProvider({ children }: { children: ReactNode }) {
     homeTabRef: React.createRef<View>(),
     feedsTabRef: React.createRef<View>(),
     trackerTabRef: React.createRef<View>(),
-    plannerTabRef: React.createRef<View>(),
+    servicesTabRef: React.createRef<View>(),
     trackerActionsRef: React.createRef<View>(),
     feedsContentRef: React.createRef<View>(),
     awardsTabRef: React.createRef<View>(),
   }), []);
 
-  const registerRef = (key: keyof TutorialRefs, ref: React.RefObject<View>) => {};
+  const registerRef = (key: keyof TutorialRefs, ref: React.RefObject<View | null>) => {};
 
   // Create a stable context value that reads onStepChange from the ref
   const contextValue = React.useMemo(() => ({

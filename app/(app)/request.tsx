@@ -178,9 +178,9 @@ export default function RequestScreen() {
           </Text>
           <Pressable
             style={[styles.exploreButton, { backgroundColor: colors.primary }]}
-            onPress={() => router.push('/routes')}
+            onPress={() => router.push('/services')}
           >
-            <Text style={styles.exploreButtonText}>Explore Routes</Text>
+            <Text style={styles.exploreButtonText}>Explore Services</Text>
           </Pressable>
           <Pressable
             style={[styles.exploreButton, { backgroundColor: colors.primary }]}

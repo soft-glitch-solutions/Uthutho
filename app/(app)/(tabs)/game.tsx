@@ -26,6 +26,7 @@ import Svg, {
 } from 'react-native-svg';
 import RouteGameCanvas from '@/components/routes/RouteGameCanvas';
 import RouteGameMetrics from '@/components/routes/RouteGameMetrics';
+import { useGameRewardedAd } from '@/components/ads/useGameRewardedAd.native';
 
 /* ============================================================
    TYPES & CONSTANTS
@@ -42,8 +43,6 @@ type ScreenState =
   | 'finish';
 
 type SoundTrackId = 'menu' | 'jazz' | 'lofi' | 'midnight' | 'rush';
-type AdAction = 'detour' | 'fuel' | 'rush' | 'nextRoute';
-
 const LEVEL_RIDE_TRACKS: SoundTrackId[] = ['jazz', 'lofi', 'midnight'];
 
 const TRACK_LABELS: Record<SoundTrackId, string> = {
@@ -1153,9 +1152,19 @@ export default function UthuthoRouteRunnerScreen() {
   const [musicOn, setMusicOn] = useState<boolean>(true);
   const [activeTrack, setActiveTrack] = useState<SoundTrackId | null>('menu');
   const [adBannerText, setAdBannerText] = useState<string | null>(null);
-  const [adLoadingAction, setAdLoadingAction] = useState<AdAction | null>(null);
   const [streakPopping, setStreakPopping] = useState<boolean>(false);
   const [patrolQuote, setPatrolQuote] = useState<PatrolDialogue>(PATROL_LINES[0]);
+
+  const handleRewardedAdError = useCallback((error: Error) => {
+    console.error('Rewarded game ad failed:', error);
+    setAdBannerText('Rewarded ad unavailable. Please try again later.');
+    setTimeout(() => setAdBannerText(null), 3000);
+  }, []);
+  const {
+    activeAction: adLoadingAction,
+    adsAvailable,
+    showRewardedAd: watchRewardedAd,
+  } = useGameRewardedAd(handleRewardedAdError);
 
   const [routeBreakdown, setRouteBreakdown] = useState<RouteBreakdown>({
     baseFares: 0,
@@ -2049,16 +2058,6 @@ export default function UthuthoRouteRunnerScreen() {
     }, 1500);
   };
 
-  // Replace simulated reward timer with react-native-google-mobile-ads RewardedAd.show()
-  const watchRewardedAd = (action: AdAction, onRewardEarned: () => void) => {
-    if (adLoadingAction !== null) return;
-    setAdLoadingAction(action);
-    setTimeout(() => {
-      setAdLoadingAction(null);
-      onRewardEarned();
-    }, 900);
-  };
-
   const handleSettlePatrol = () => {
     const s = simRef.current;
     const cost = currentBribeCost();
@@ -2724,7 +2723,7 @@ export default function UthuthoRouteRunnerScreen() {
                 <Text style={styles.modalSub}>
                   You ran out of locked Rush time before reaching the rank flag.
                 </Text>
-                {!s.rushBonusUsed && (
+                {adsAvailable && !s.rushBonusUsed && (
                   <TouchableOpacity
                     activeOpacity={0.85}
                     disabled={adLoadingAction !== null}
@@ -2787,7 +2786,7 @@ export default function UthuthoRouteRunnerScreen() {
                   </Text>
                 </TouchableOpacity>
 
-                {!s.adUsedForBribe && (
+                {adsAvailable && !s.adUsedForBribe && (
                   <TouchableOpacity
                     activeOpacity={0.85}
                     disabled={adLoadingAction !== null}
@@ -2875,7 +2874,7 @@ export default function UthuthoRouteRunnerScreen() {
                       : 'NEED CASH TO REFILL'}
                   </Text>
                 </TouchableOpacity>
-                {!s.adUsedForFuel && (
+                {adsAvailable && !s.adUsedForFuel && (
                   <TouchableOpacity
                     activeOpacity={0.85}
                     disabled={adLoadingAction !== null}
@@ -2979,7 +2978,7 @@ export default function UthuthoRouteRunnerScreen() {
                   </Text>
                 </TouchableOpacity>
 
-                {fuel < 100 && (
+                {adsAvailable && fuel < 100 && (
                   <TouchableOpacity
                     activeOpacity={0.85}
                     disabled={adLoadingAction !== null}

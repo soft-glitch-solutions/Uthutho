@@ -42,6 +42,7 @@
     "android": {
       "package": "com.softglitch.uthutho",
       "versionCode": 39,
+      "edgeToEdgeEnabled": true,
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/logo.png",
@@ -77,7 +78,23 @@
       "expo-router",
       "expo-localization",
       "expo-secure-store",
-      "expo-notifications"
+      "expo-notifications",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "compileSdkVersion": 36,
+            "targetSdkVersion": 36,
+            "buildToolsVersion": "36.0.0"
+          }
+        }
+      ],
+      [
+        "react-native-google-mobile-ads",
+        {
+          "androidAppId": "ca-app-pub-1853756758292263~9685813476"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

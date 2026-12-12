@@ -43,7 +43,7 @@ const SuggestedRoutesSection: React.FC<SuggestedRoutesSectionProps> = ({
           Suggested for You
         </Text>
         {!loading && (
-          <TouchableOpacity onPress={() => router.push('/routes')}>
+          <TouchableOpacity onPress={() => router.push('/services')}>
             <Text style={[styles.seeAll, { color: colors.primary }]}>See all</Text>
           </TouchableOpacity>
         )}
