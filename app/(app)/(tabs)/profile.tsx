@@ -49,6 +49,7 @@ import { ProfileHeader } from '@/components/profile/ProfileHeader';
 import { PostsTab } from '@/components/profile/PostsTab';
 import { BasicInfoTab } from '@/components/profile/BasicInfoTab';
 import { AchievementsTab } from '@/components/profile/AchievementsTab';
+import { LootboxTab } from '@/components/profile/LootboxTab';
 import { DeleteConfirmationModal } from '@/components/profile/DeleteConfirmationModal';
 import { DriverStatsSummary } from '@/components/home/DriverStatsSummary';
 import { AdFreeBanner } from '@/components/profile/AdFreeBanner';
@@ -718,6 +719,8 @@ export default function ProfileScreen() {
             profile={profile}
           />
         );
+      case 'lootbox':
+        return <LootboxTab />;
       default:
         return null;
     }
@@ -765,7 +768,12 @@ export default function ProfileScreen() {
               )}
 
               {/* Tabs */}
-              <View style={styles.tabs}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.tabsScroll}
+                contentContainerStyle={styles.tabs}
+              >
                 <TouchableOpacity
                   style={[styles.tab, selectedTab === 'posts' && styles.activeTab]}
                   onPress={() => setSelectedTab('posts')}
@@ -790,7 +798,15 @@ export default function ProfileScreen() {
                     Awards
                   </Text>
                 </TouchableOpacity>
-              </View>
+                <TouchableOpacity
+                  style={[styles.tab, selectedTab === 'lootbox' && styles.activeTab]}
+                  onPress={() => setSelectedTab('lootbox')}
+                >
+                  <Text style={[styles.tabText, selectedTab === 'lootbox' && styles.activeTabText]}>
+                    Lootbox
+                  </Text>
+                </TouchableOpacity>
+              </ScrollView>
 
               {/* Tab Content */}
               <View style={styles.tabContent}>
@@ -831,7 +847,12 @@ export default function ProfileScreen() {
             )}
 
             {/* Tabs */}
-            <View style={styles.tabs}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.tabsScroll}
+              contentContainerStyle={styles.tabs}
+            >
               <TouchableOpacity
                 style={[styles.tab, selectedTab === 'posts' && styles.activeTab]}
                 onPress={() => setSelectedTab('posts')}
@@ -856,7 +877,15 @@ export default function ProfileScreen() {
                   Awards
                 </Text>
               </TouchableOpacity>
-            </View>
+              <TouchableOpacity
+                style={[styles.tab, selectedTab === 'lootbox' && styles.activeTab]}
+                onPress={() => setSelectedTab('lootbox')}
+              >
+                <Text style={[styles.tabText, selectedTab === 'lootbox' && styles.activeTabText]}>
+                  Lootbox
+                </Text>
+              </TouchableOpacity>
+            </ScrollView>
 
             {/* Tab Content */}
             <View style={styles.tabContent}>
@@ -910,8 +939,11 @@ const styles = StyleSheet.create({
   tabs: {
     flexDirection: 'row',
     paddingHorizontal: 24,
-    marginBottom: 24,
     gap: 12,
+  },
+  tabsScroll: {
+    flexGrow: 0,
+    marginBottom: 24,
   },
   tab: {
     paddingVertical: 10,

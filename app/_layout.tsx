@@ -8,6 +8,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import * as SystemUI from 'expo-system-ui';
 import { ThemeProvider, useTheme } from '../context/ThemeContext';
 import { SubscriptionProvider } from '../context/SubscriptionContext';
+import { MapSkinProvider } from '../context/MapSkinContext';
 
 import { WaitingProvider } from '../context/WaitingContext';
 import { LanguageProvider } from '../context/LanguageContext';
@@ -172,9 +173,11 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <ThemeProvider>
-        <SubscriptionProvider>
-          <RootLayoutContent />
-        </SubscriptionProvider>
+        <MapSkinProvider>
+          <SubscriptionProvider>
+            <RootLayoutContent />
+          </SubscriptionProvider>
+        </MapSkinProvider>
       </ThemeProvider>
     </SafeAreaProvider>
   );

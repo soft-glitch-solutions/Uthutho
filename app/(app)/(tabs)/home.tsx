@@ -70,7 +70,7 @@ import { STOP_PERIMETER_KM, STOP_PERIMETER_METERS } from '@/utils/mapConfig';
 import { AppAlert as Alert } from '@/components/ui/AppAlert';
 
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const isDesktop = SCREEN_WIDTH >= 1024;
 const READY_GREEN = '#10b981';
 const HOME_MAP_CACHE_KEY = '@uthutho/home-map-cache-v1';
@@ -1203,7 +1203,9 @@ export default function HomeScreen() {
       ? mapStops
       : searchedLocation
         ? stopsNearDestination
-        : [];
+        : userLocation
+          ? nearbyStops
+          : [];
     const stopsById = new Map(visibleStops.map((stop) => [stop.id, stop]));
     if (selectedStop) stopsById.set(selectedStop.id, selectedStop);
     return Array.from(stopsById.values()).slice(0, showStopsOnMap ? 60 : 8);
@@ -1211,10 +1213,12 @@ export default function HomeScreen() {
     activeJourney,
     journeyStopsForMap,
     mapStops,
+    nearbyStops,
     searchedLocation,
     selectedStop,
     showStopsOnMap,
     stopsNearDestination,
+    userLocation,
   ]);
 
   const stopsInsidePerimeterCount = useMemo(
@@ -1909,6 +1913,7 @@ export default function HomeScreen() {
           style={[
             styles.bottomDock,
             isDesktop && styles.bottomDockDesktop,
+            !isDesktop && { bottom: SCREEN_HEIGHT < 700 ? 92 : 107 },
           ]}
           pointerEvents="box-none"
         >

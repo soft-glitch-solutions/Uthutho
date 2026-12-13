@@ -247,6 +247,101 @@ async function searchOsmNominatimFallback(
   }
 }
 
+async function searchNativePlacesNew(
+  query: string,
+  limit: number,
+  options?: { countryCode?: string; userLat?: number; userLon?: number }
+): Promise<AddressSuggestion[]> {
+  const apiKey = getGooglePlacesApiKey();
+  if (!apiKey) {
+    throw new Error('Google Places API key is missing for native search');
+  }
+
+  const requestBody: Record<string, unknown> = {
+    input: query,
+    includedRegionCodes: [(options?.countryCode || 'za').toUpperCase()],
+  };
+  if (Number.isFinite(options?.userLat) && Number.isFinite(options?.userLon)) {
+    requestBody.locationBias = {
+      circle: {
+        center: {
+          latitude: options!.userLat!,
+          longitude: options!.userLon!,
+        },
+        radius: 50000,
+      },
+    };
+  }
+
+  const autocompleteResponse = await fetch('https://places.googleapis.com/v1/places:autocomplete', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Goog-Api-Key': apiKey,
+    },
+    body: JSON.stringify(requestBody),
+  });
+  const autocompleteData = await autocompleteResponse.json();
+  if (!autocompleteResponse.ok) {
+    throw new Error(
+      autocompleteData?.error?.message || `Google Places autocomplete failed (${autocompleteResponse.status})`
+    );
+  }
+
+  const predictions = (autocompleteData.suggestions || [])
+    .map((suggestion: any) => suggestion.placePrediction)
+    .filter((prediction: any) => typeof prediction?.placeId === 'string')
+    .slice(0, limit);
+
+  const results = await Promise.all(
+    predictions.map(async (prediction: any): Promise<AddressSuggestion | null> => {
+      const detailsResponse = await fetch(
+        `https://places.googleapis.com/v1/places/${encodeURIComponent(prediction.placeId)}`,
+        {
+          headers: {
+            'X-Goog-Api-Key': apiKey,
+            'X-Goog-FieldMask': 'id,displayName,formattedAddress,location',
+          },
+        }
+      );
+      const place = await detailsResponse.json();
+      if (!detailsResponse.ok) {
+        throw new Error(
+          place?.error?.message || `Google Places details failed (${detailsResponse.status})`
+        );
+      }
+
+      const latitude = place.location?.latitude;
+      const longitude = place.location?.longitude;
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+
+      const distance =
+        Number.isFinite(options?.userLat) && Number.isFinite(options?.userLon)
+          ? calculateDistance(options!.userLat!, options!.userLon!, latitude, longitude)
+          : undefined;
+      const primaryText = prediction.structuredFormat?.mainText?.text;
+      const secondaryText = prediction.structuredFormat?.secondaryText?.text;
+
+      return {
+        id: place.id || prediction.placeId,
+        label: primaryText || place.displayName?.text || prediction.text?.text || query,
+        address: secondaryText || place.formattedAddress || '',
+        city: '',
+        latitude,
+        longitude,
+        type: 'address',
+        distance,
+      };
+    })
+  );
+
+  const validResults = results.filter((result): result is AddressSuggestion => result !== null);
+  if (Number.isFinite(options?.userLat) && Number.isFinite(options?.userLon)) {
+    validResults.sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
+  }
+  return validResults;
+}
+
 export async function searchAddresses(
   query: string,
   options?: {
@@ -347,75 +442,12 @@ export async function searchAddresses(
       return await searchOsmNominatimFallback(trimmed, limit, options);
     }
 
-    // NATIVE PLATFORM (Android/iOS) - Use Google Places REST API directly
-    else {
-      const apiKey = getGooglePlacesApiKey();
-      if (!apiKey) {
-        console.warn('Google Places API key is missing for native; using OSM address fallback');
-        return await searchOsmNominatimFallback(trimmed, limit, options);
-      }
-
-      const params = new URLSearchParams({
-        input: trimmed,
-        key: apiKey,
-        components: `country:${options?.countryCode || 'za'}`,
-      });
-      if (Number.isFinite(options?.userLat) && Number.isFinite(options?.userLon)) {
-        params.append('location', `${options!.userLat},${options!.userLon}`);
-        params.append('radius', '50000');
-      }
-
-      const response = await fetch(`https://maps.googleapis.com/maps/api/place/autocomplete/json?${params.toString()}`);
-      const data = await response.json();
-
-      if (data.status !== 'OK' && data.status !== 'ZERO_RESULTS') {
-        console.warn('Google Places API status:', data.status);
-        return await searchOsmNominatimFallback(trimmed, limit, options);
-      }
-
-      const predictions = (data.predictions || []).slice(0, limit);
-      const results = await Promise.all(predictions.map(async (prediction: any): Promise<AddressSuggestion | null> => {
-        const detailsParams = new URLSearchParams({
-          place_id: prediction.place_id,
-          key: apiKey,
-        });
-        try {
-          const detailsResponse = await fetch(`https://maps.googleapis.com/maps/api/place/details/json?${detailsParams.toString()}`);
-          const detailsData = await detailsResponse.json();
-          const place = detailsData.result;
-          if (detailsData.status !== 'OK' || !place?.geometry?.location) return null;
-
-          const lat = place.geometry.location.lat;
-          const lng = place.geometry.location.lng;
-          const description = prediction.description || place.formatted_address || '';
-          const secondary = prediction.structured_formatting?.secondary_text || description;
-          return {
-            id: prediction.place_id,
-            label: prediction.structured_formatting?.main_text || place.name || description.split(',')[0],
-            address: secondary,
-            city: '',
-            latitude: lat,
-            longitude: lng,
-            type: 'address',
-            distance: Number.isFinite(options?.userLat) && Number.isFinite(options?.userLon)
-              ? calculateDistance(options!.userLat!, options!.userLon!, lat, lng)
-              : undefined,
-          };
-        } catch {
-          return null;
-        }
-      }));
-
-      const validResults = results.filter((result): result is AddressSuggestion => result !== null);
-
-      if (Number.isFinite(options?.userLat) && Number.isFinite(options?.userLon)) {
-        validResults.sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
-      }
-
-      return validResults;
-    }
+    return await searchNativePlacesNew(trimmed, limit, options);
   } catch (error) {
     console.warn('Google address search fallback triggered:', error);
+    if (Platform.OS !== 'web') {
+      throw error;
+    }
     return await searchOsmNominatimFallback(trimmed, limit, options);
   }
 }

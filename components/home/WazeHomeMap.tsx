@@ -7,6 +7,7 @@ import {
   View,
 } from 'react-native';
 import { useTheme } from '@/context/ThemeContext';
+import { MAP_SKIN_OPTIONS, useMapSkin } from '@/context/MapSkinContext';
 import { getHomeMapApiKey, STOP_PERIMETER_METERS } from '@/utils/mapConfig';
 import type { OsmAmenityPin, RoadIncidentPin } from '@/services/osmMapDataService';
 import { getRoadRouteGeometry } from '@/services/roadRouteService';
@@ -258,6 +259,52 @@ const WAZE_LIGHT_MAP_STYLE = [
   },
 ];
 
+function getMapStyles(mapSkin: string, isDark: boolean) {
+  const skin = MAP_SKIN_OPTIONS.find((option) => option.id === mapSkin);
+  if (!skin) return isDark ? WAZE_DARK_MAP_STYLE : WAZE_LIGHT_MAP_STYLE;
+  const palette = isDark ? skin.dark : skin.light;
+  return [
+    { elementType: 'geometry', stylers: [{ color: palette.land }] },
+    { elementType: 'labels.icon', stylers: [{ visibility: 'off' }] },
+    { elementType: 'labels.text.fill', stylers: [{ color: palette.label }] },
+    { elementType: 'labels.text.stroke', stylers: [{ color: palette.labelStroke }] },
+    { featureType: 'poi', stylers: [{ visibility: 'off' }] },
+    { featureType: 'poi.park', stylers: [{ visibility: 'on' }] },
+    { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: palette.park }] },
+    { featureType: 'road', elementType: 'geometry.fill', stylers: [{ color: palette.road }] },
+    { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: palette.roadStroke }] },
+    {
+      featureType: 'road.arterial',
+      elementType: 'geometry.fill',
+      stylers: [{ color: palette.arterial }],
+    },
+    {
+      featureType: 'road.highway',
+      elementType: 'geometry.fill',
+      stylers: [{ color: palette.highway }],
+    },
+    {
+      featureType: 'road.highway',
+      elementType: 'geometry.stroke',
+      stylers: [{ color: palette.highway }, { lightness: isDark ? -25 : 10 }],
+    },
+    { featureType: 'transit.line', elementType: 'geometry', stylers: [{ color: palette.transit }] },
+    {
+      featureType: 'transit.line',
+      elementType: 'geometry.fill',
+      stylers: [{ color: palette.transit }, { visibility: 'on' }],
+    },
+    {
+      featureType: 'transit.line',
+      elementType: 'geometry.stroke',
+      stylers: [{ color: palette.transit }, { visibility: 'on' }],
+    },
+    { featureType: 'transit.station', stylers: [{ visibility: 'simplified' }] },
+    { featureType: 'water', elementType: 'geometry', stylers: [{ color: palette.water }] },
+    { featureType: 'water', elementType: 'labels.text.fill', stylers: [{ color: palette.waterLabel }] },
+  ];
+}
+
 function createUserPinSvg(isDark: boolean): string {
   const ring = isDark ? '#ffffff' : '#172124';
   const svg = `
@@ -369,6 +416,8 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
   showTraffic = false,
 }) => {
   const { colors, isDark } = useTheme();
+  const { mapSkin } = useMapSkin();
+  const mapStyles = useMemo(() => getMapStyles(mapSkin, isDark), [mapSkin, isDark]);
   const apiKey = getHomeMapApiKey();
 
   const mapContainerRef = useRef<any>(null);
@@ -515,7 +564,7 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
     const map = new gmaps.Map(mapContainerRef.current, {
       center: initialCenter,
       zoom: 15,
-      styles: isDark ? WAZE_DARK_MAP_STYLE : WAZE_LIGHT_MAP_STYLE,
+      styles: mapStyles,
       disableDefaultUI: true,
       gestureHandling: 'greedy',
       clickableIcons: false,
@@ -546,16 +595,16 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
     });
 
     mapInstanceRef.current = map;
-  }, [mapsReady, useFallbackMap, userLocation, focusLocation]);
+  }, [mapsReady, useFallbackMap, userLocation, focusLocation, mapStyles]);
 
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map) return;
     map.setOptions({
-      styles: isDark ? WAZE_DARK_MAP_STYLE : WAZE_LIGHT_MAP_STYLE,
+      styles: mapStyles,
       backgroundColor: colors.background,
     });
-  }, [isDark, colors.background]);
+  }, [mapStyles, colors.background]);
 
   useEffect(() => {
     if (useFallbackMap || !mapsReady) return;
@@ -1191,11 +1240,11 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
   );
 };
 
-function buildLeafletHtml(isDark: boolean): string {
+function buildLeafletHtml(isDark: boolean, darkBackground: string, lightBackground: string): string {
   const tileUrl = isDark
     ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
     : 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
-  const bg = isDark ? '#0d1417' : '#eef4f5';
+  const bg = isDark ? darkBackground : lightBackground;
 
   return `
 <!DOCTYPE html>
@@ -1723,9 +1772,13 @@ function buildLeafletHtml(isDark: boolean): string {
 `;
 }
 
-function buildMobileGoogleHtml(apiKey: string, isDark: boolean): string {
-  const stylesJson = JSON.stringify(isDark ? WAZE_DARK_MAP_STYLE : WAZE_LIGHT_MAP_STYLE);
-  const bg = isDark ? '#0d1417' : '#eef4f5';
+function buildMobileGoogleHtml(
+  apiKey: string,
+  isDark: boolean,
+  mapStyles: ReturnType<typeof getMapStyles>,
+  background: string
+): string {
+  const stylesJson = JSON.stringify(mapStyles);
 
   return `
 <!DOCTYPE html>
@@ -1738,7 +1791,7 @@ function buildMobileGoogleHtml(apiKey: string, isDark: boolean): string {
       padding: 0;
       width: 100%;
       height: 100%;
-      background: ${bg};
+      background: ${background};
     }
   </style>
   <script src="https://maps.googleapis.com/maps/api/js?key=${apiKey}"></script>
@@ -2316,6 +2369,8 @@ const WazeLeafletMap: React.FC<WazeHomeMapProps> = ({
   showTraffic = false,
 }) => {
   const { colors, isDark } = useTheme();
+  const { mapSkin } = useMapSkin();
+  const mapStyles = useMemo(() => getMapStyles(mapSkin, isDark), [mapSkin, isDark]);
   const webViewRef = useRef<any>(null);
   const iframeRef = useRef<any>(null);
   const [ready, setReady] = useState(false);
@@ -2332,10 +2387,17 @@ const WazeLeafletMap: React.FC<WazeHomeMapProps> = ({
   const apiKey = getHomeMapApiKey();
   const html = useMemo(() => {
     if (Platform.OS !== 'web' && apiKey && !useMobileLeafletFallback) {
-      return buildMobileGoogleHtml(apiKey, isDark);
+      const skin = MAP_SKIN_OPTIONS.find((option) => option.id === mapSkin) || MAP_SKIN_OPTIONS[0];
+      return buildMobileGoogleHtml(
+        apiKey,
+        isDark,
+        mapStyles,
+        isDark ? skin.dark.land : skin.light.land
+      );
     }
-    return buildLeafletHtml(isDark);
-  }, [apiKey, isDark, useMobileLeafletFallback]);
+    const skin = MAP_SKIN_OPTIONS.find((option) => option.id === mapSkin) || MAP_SKIN_OPTIONS[0];
+    return buildLeafletHtml(isDark, skin.dark.land, skin.light.land);
+  }, [apiKey, isDark, mapSkin, mapStyles, useMobileLeafletFallback]);
 
   useEffect(() => {
     setReady(false);
@@ -2550,6 +2612,8 @@ const NativeMobileHomeMap: React.FC<WazeHomeMapProps> = ({
   showTraffic = false,
 }) => {
   const { colors, isDark } = useTheme();
+  const { mapSkin } = useMapSkin();
+  const mapStyles = useMemo(() => getMapStyles(mapSkin, isDark), [mapSkin, isDark]);
   const mapRef = useRef<any>(null);
   const [ready, setReady] = useState(false);
   const [mapZoom, setMapZoom] = useState(15);
@@ -2733,7 +2797,7 @@ const NativeMobileHomeMap: React.FC<WazeHomeMapProps> = ({
         style={styles.mapCanvas}
         provider={PROVIDER_GOOGLE}
         initialRegion={initialRegion}
-        showsUserLocation={false}
+        showsUserLocation={!!userLocation}
         showsMyLocationButton={false}
         showsCompass={false}
         toolbarEnabled={false}
@@ -2741,7 +2805,7 @@ const NativeMobileHomeMap: React.FC<WazeHomeMapProps> = ({
         onMapReady={() => setReady(true)}
         onRegionChangeComplete={handleRegionChangeComplete}
         showsTraffic={!!showTraffic}
-        customMapStyle={isDark ? WAZE_DARK_MAP_STYLE : WAZE_LIGHT_MAP_STYLE}
+        customMapStyle={mapStyles}
       >
         {userLocation && (
           <Circle
@@ -2930,7 +2994,6 @@ const NativeMobileHomeMap: React.FC<WazeHomeMapProps> = ({
             coordinate={{ latitude: userLocation.lat, longitude: userLocation.lng }}
             anchor={{ x: 0.5, y: 0.5 }}
             zIndex={1000}
-            tracksViewChanges={false}
             title="Your Location"
           >
             <View

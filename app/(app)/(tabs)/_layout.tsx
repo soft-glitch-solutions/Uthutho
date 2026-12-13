@@ -366,6 +366,13 @@ const DesktopTopNavBar = ({ state, descriptors, navigation, colors, unreadCount 
 // Custom Floating Tab Bar for Mobile
 const FloatingTabBar = ({ state, descriptors, navigation, colors, unreadCount }) => {
   const { refs } = useTutorial();
+  const isHomeTab = state.routes[state.index]?.name === 'home';
+  const isDarkTheme = colors.background === '#000000';
+  const tabBarBackground = isHomeTab
+    ? isDarkTheme
+      ? 'rgba(18, 22, 24, 0.82)'
+      : 'rgba(255, 255, 255, 0.82)'
+    : colors.card;
   const activeTabIndex =
     state.routes
       .slice(0, state.index + 1)
@@ -383,7 +390,7 @@ const FloatingTabBar = ({ state, descriptors, navigation, colors, unreadCount })
         right: TAB_BAR_MARGIN,
         width: TAB_BAR_WIDTH,
         height: IS_SMALL_SCREEN ? 65 : 70,
-        backgroundColor: colors.card || 'rgba(30, 30, 30, 0.95)',
+        backgroundColor: tabBarBackground || 'rgba(30, 30, 30, 0.95)',
         borderRadius: 25,
         flexDirection: 'row',
         shadowColor: '#000',
@@ -577,6 +584,11 @@ export default function EnhancedTabLayout() {
           name="home"
           options={{
             title: 'Home',
+            sceneStyle: {
+              paddingTop: isDesktop ? 60 : 0,
+              paddingBottom: 0,
+              backgroundColor: colors.background,
+            },
             tabBarIcon: ({ color, size, focused }) => (
               <Map color={color} size={size} />
             ),

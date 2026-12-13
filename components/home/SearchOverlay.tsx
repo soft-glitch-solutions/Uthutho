@@ -150,21 +150,29 @@ const AddressSearchInput = ({
   userLat,
   userLon,
   onFocusChange,
+  colors,
 }: any) => {
   const [query, setQuery] = useState('');
   const [suggestions, setSuggestions] = useState<Array<AddressSuggestion & { stopId?: string }>>([]);
   const [loading, setLoading] = useState(false);
+  const [placesError, setPlacesError] = useState<string | null>(null);
   const [isFocused, setIsFocused] = useState(false);
   const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchRequestRef = useRef(0);
   const inputRef = useRef<RNTextInput>(null);
 
   const searchAddressesAPI = async (searchText: string) => {
+    const requestId = ++searchRequestRef.current;
     if (!searchText.trim() || searchText.length < 2) {
       setSuggestions([]);
+      setPlacesError(null);
+      setLoading(false);
       return;
     }
 
     setLoading(true);
+    setPlacesError(null);
+    setSuggestions([]);
     try {
       const [placeResults, stopsRes] = await Promise.allSettled([
         searchAddresses(searchText, {
@@ -178,8 +186,20 @@ const AddressSearchInput = ({
           .ilike('name', `%${searchText.trim()}%`)
           .limit(4),
       ]);
+      if (requestId !== searchRequestRef.current) return;
 
       const combined: Array<AddressSuggestion & { stopId?: string }> = [];
+
+      if (placeResults.status === 'fulfilled' && placeResults.value) {
+        combined.push(...placeResults.value);
+      } else if (placeResults.status === 'rejected') {
+        console.error('Google Places search failed:', placeResults.reason);
+        setPlacesError(
+          placeResults.reason instanceof Error
+            ? placeResults.reason.message
+            : 'Google Places could not complete this search.'
+        );
+      }
 
       if (stopsRes.status === 'fulfilled' && stopsRes.value.data) {
         for (const stop of stopsRes.value.data as any[]) {
@@ -204,16 +224,13 @@ const AddressSearchInput = ({
         }
       }
 
-      if (placeResults.status === 'fulfilled' && placeResults.value) {
-        combined.push(...placeResults.value);
-      }
-
       setSuggestions(combined);
     } catch (error) {
+      if (requestId !== searchRequestRef.current) return;
       console.error('❌ Error searching places:', error);
       setSuggestions([]);
     } finally {
-      setLoading(false);
+      if (requestId === searchRequestRef.current) setLoading(false);
     }
   };
 
@@ -259,16 +276,25 @@ const AddressSearchInput = ({
     }, 200);
   };
 
-  const hasSuggestions = (isFocused || query.length > 0) && (suggestions.length > 0 || loading);
+  const hasSuggestions =
+    (isFocused || query.length > 0) &&
+    (suggestions.length > 0 || loading || Boolean(placesError));
 
   return (
     <View style={{ position: 'relative', zIndex: 1000 }}>
       <View style={{ position: 'relative' }}>
         <RNTextInput
           ref={inputRef}
-          style={styles.webInput}
+          style={[
+            styles.webInput,
+            {
+              backgroundColor: colors.inputBackground,
+              color: colors.text,
+              borderColor: colors.border,
+            },
+          ]}
           placeholder={placeholder}
-          placeholderTextColor="#888888"
+          placeholderTextColor={colors.placeholder}
           value={query}
           onChangeText={handleTextChange}
           onFocus={handleFocus}
@@ -280,7 +306,12 @@ const AddressSearchInput = ({
       </View>
 
       {hasSuggestions && (
-        <View style={styles.webSuggestionsContainer}>
+        <View
+          style={[
+            styles.webSuggestionsContainer,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}
+        >
           <ScrollView
             style={{ maxHeight: 300 }}
             keyboardShouldPersistTaps="handled"
@@ -288,7 +319,16 @@ const AddressSearchInput = ({
             {loading && (
               <View style={styles.webSuggestionLoading}>
                 <ActivityIndicator size="small" color="#1ea2b1" />
-                <Text style={styles.webSuggestionLoadingText}>Searching...</Text>
+                <Text style={[styles.webSuggestionLoadingText, { color: colors.mutedText }]}>
+                  Searching places and stops...
+                </Text>
+              </View>
+            )}
+            {placesError && (
+              <View style={[styles.webSuggestionLoading, { borderBottomWidth: 1, borderBottomColor: colors.border }]}>
+                <Text style={[styles.webSuggestionLoadingText, { color: colors.danger }]} numberOfLines={2}>
+                  Google Places error: {placesError}
+                </Text>
               </View>
             )}
             {suggestions.map((suggestion, index) => (
@@ -296,24 +336,38 @@ const AddressSearchInput = ({
                 key={suggestion.id}
                 style={[
                   styles.webSuggestionItem,
+                  { borderBottomColor: colors.border },
                   index === suggestions.length - 1 && styles.webSuggestionItemLast
                 ]}
+                activeOpacity={0.72}
                 onPress={() => handleSelectAddress(suggestion)}
               >
                 <View style={styles.webSuggestionContent}>
-                  <View style={[styles.webSuggestionBadge, { backgroundColor: suggestion.type === 'transport' ? '#10b98122' : '#1ea2b122' }]}>
+                  <View
+                    style={[
+                      styles.webSuggestionBadge,
+                      {
+                        backgroundColor:
+                          suggestion.type === 'transport' ? '#10b98118' : `${colors.primary}18`,
+                      },
+                    ]}
+                  >
                     {suggestion.type === 'transport' ? (
                       <Bus size={14} color="#10b981" />
                     ) : (
-                      <MapPin size={14} color="#1ea2b1" />
+                      <MapPin size={14} color={colors.primary} />
                     )}
                   </View>
                   <View style={styles.webSuggestionTextContainer}>
-                    <Text style={styles.webSuggestionMain}>{suggestion.label}</Text>
-                    <Text style={styles.webSuggestionSecondary} numberOfLines={1}>{suggestion.address}</Text>
+                    <Text style={[styles.webSuggestionMain, { color: colors.text }]}>
+                      {suggestion.label}
+                    </Text>
+                    <Text style={[styles.webSuggestionSecondary, { color: colors.mutedText }]} numberOfLines={1}>
+                      {suggestion.address}
+                    </Text>
                   </View>
                   {typeof suggestion.distance === 'number' && (
-                    <Text style={styles.webSuggestionDistance}>
+                    <Text style={[styles.webSuggestionDistance, { color: colors.primary }]}>
                       {suggestion.distance < 1
                         ? `${Math.round(suggestion.distance * 1000)}m`
                         : `${suggestion.distance.toFixed(1)}km`}
@@ -944,6 +998,7 @@ const SearchOverlay = ({ visible, onClose, initialY = 160, onAddressSelected }: 
         userLat={userLocation?.latitude}
         userLon={userLocation?.longitude}
         onFocusChange={setIsSearchFocused}
+        colors={colors}
       />
     );
   };
@@ -1207,6 +1262,7 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 16,
     width: '100%',
+    borderWidth: 1,
   },
   webSuggestionsContainer: {
     position: 'absolute',
@@ -1214,7 +1270,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     backgroundColor: '#1A1D1E',
-    borderRadius: 16,
+    borderRadius: 18,
     marginTop: 8,
     maxHeight: 300,
     elevation: 5,
@@ -1228,9 +1284,10 @@ const styles = StyleSheet.create({
   },
   webSuggestionItem: {
     paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingVertical: 15,
     borderBottomWidth: 1,
     borderBottomColor: '#2A2D2E',
+    minHeight: 68,
   },
   webSuggestionItemLast: {
     borderBottomWidth: 0,
