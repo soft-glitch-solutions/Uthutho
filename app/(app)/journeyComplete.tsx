@@ -8,7 +8,6 @@ import {
   useWindowDimensions,
   SafeAreaView,
   ScrollView,
-  Alert,
   Platform
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -31,6 +30,8 @@ import {
   TrendingUp,
   CheckCircle
 } from 'lucide-react-native';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 export default function JourneyCompleteScreen() {
   const { width, height } = useWindowDimensions();

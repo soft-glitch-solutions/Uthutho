@@ -4,7 +4,6 @@ import {
   Text,
   TouchableOpacity,
   StyleSheet,
-  Alert,
   Animated,
   Modal,
   ScrollView,
@@ -16,6 +15,8 @@ import WaitingDrawer from '@/components/WaitingDrawer';
 import { useJourneyContext } from '@/context/JourneyContext';
 import { getCurrentLocation, isWithinRadius } from '@/utils/location';
 import SimpleDebugPanel from '@/components/debug/SimpleDebugPanel';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 interface StopBlockProps {
   stopId: string;

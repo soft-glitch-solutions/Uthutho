@@ -34,6 +34,7 @@ import {
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hook/useAuth';
 import { JourneyProvider } from '@/context/JourneyContext';
+import FeedAdBanner from '@/components/ads/FeedAdBanner';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const isSmallMobile = SCREEN_HEIGHT < 700;
@@ -199,6 +200,12 @@ const CustomDrawerContent = (props) => {
 
       {/* Footer */}
       <View style={[styles.drawerFooter, { borderTopColor: colors.border }, isSmallMobile && styles.drawerFooterSmall]}>
+        <FeedAdBanner
+          size="small"
+          width={232}
+          integrated
+          containerStyle={styles.drawerAd}
+        />
         <View style={[styles.socialContainer, isSmallMobile && styles.socialContainerSmall]}>
           <Pressable onPress={() => Linking.openURL('https://www.linkedin.com/company/uthutho')} style={[styles.socialIcon, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <Linkedin size={14} color={colors.mutedText} />
@@ -428,6 +435,9 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: '#111',
   },
+  drawerAd: {
+    marginBottom: 8,
+  },
   drawerFooterSmall: {
     padding: 16,
     paddingBottom: 24,
@@ -471,4 +481,3 @@ const styles = StyleSheet.create({
   },
 });
 import { TouchableOpacity } from 'react-native-gesture-handler';
-import { PrimaryColor } from '@expo/config-plugins/build/android';

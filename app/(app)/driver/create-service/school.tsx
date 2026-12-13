@@ -6,7 +6,6 @@ import {
   ScrollView,
   TouchableOpacity,
   TextInput,
-  Alert,
   Platform,
   KeyboardAvoidingView,
   ActivityIndicator,
@@ -30,6 +29,8 @@ import { useAuth } from '@/hook/useAuth';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, { FadeInRight, FadeOutLeft, FadeInDown } from 'react-native-reanimated';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 const BRAND_COLOR = '#1ea2b1';
 

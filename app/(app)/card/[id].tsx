@@ -5,7 +5,6 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Alert,
   Platform,
   Dimensions,
   Animated,
@@ -19,6 +18,8 @@ import QuickStats from '@/components/tracker/QuickStats';
 import TransactionList from '@/components/tracker/TransactionList';
 import AddEntryModal from '@/components/tracker/AddEntryModal';
 import { UserCard, CardEntry, ActivityData } from '@/types/tracker';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const isDesktop = SCREEN_WIDTH >= 1024;

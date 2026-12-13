@@ -6,7 +6,6 @@ import {
   ScrollView,
   TouchableOpacity,
   RefreshControl,
-  Alert,
   Modal,
   TextInput,
   Platform,
@@ -28,6 +27,8 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hook/useAuth';
 import { useTheme } from '@/context/ThemeContext';
 import { RequestsSkeleton } from '@/components/profile/SkeletonComponents';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 interface TransportRequest {
   id: string;

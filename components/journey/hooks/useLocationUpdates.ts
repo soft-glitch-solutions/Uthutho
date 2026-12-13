@@ -2,7 +2,9 @@
 import { useState, useEffect, useCallback } from 'react';
 import * as Location from 'expo-location';
 import { supabase } from '@/lib/supabase';
-import { Alert, AppState } from 'react-native';
+import { AppState } from 'react-native';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 interface CapturedLocation {
   latitude: number;

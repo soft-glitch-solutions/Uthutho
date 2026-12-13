@@ -6,7 +6,6 @@ import {
   ScrollView, 
   TouchableOpacity, 
   TextInput, 
-  Alert, 
   Image,
   Platform,
   Share,
@@ -21,6 +20,8 @@ import * as FileSystem from 'expo-file-system';
 import { captureRef } from 'react-native-view-shot';
 import { useAuth } from '@/hook/useAuth';
 import ViewShot from 'react-native-view-shot';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const isDesktop = SCREEN_WIDTH >= 1024;

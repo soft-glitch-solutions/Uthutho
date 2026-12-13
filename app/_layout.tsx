@@ -7,12 +7,14 @@ import Constants from 'expo-constants';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import * as SystemUI from 'expo-system-ui';
 import { ThemeProvider, useTheme } from '../context/ThemeContext';
+import { SubscriptionProvider } from '../context/SubscriptionContext';
 
 import { WaitingProvider } from '../context/WaitingContext';
 import { LanguageProvider } from '../context/LanguageContext';
 import { supabase } from '../lib/supabase';
 import NetworkGate from '@/components/NetworkGate';
 import WebInstallBanner from '@/components/WebInstallBanner';
+import { AppAlertHost } from '@/components/ui/AppAlert';
 
 // Only import native modules on native platforms
 let Linking: any = null;
@@ -170,7 +172,9 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <ThemeProvider>
-        <RootLayoutContent />
+        <SubscriptionProvider>
+          <RootLayoutContent />
+        </SubscriptionProvider>
       </ThemeProvider>
     </SafeAreaProvider>
   );
@@ -210,6 +214,7 @@ function RootLayoutContent() {
             <Stack.Screen name="auth/callback" options={{ gestureEnabled: false }} />
             <Stack.Screen name="(app)" options={{ gestureEnabled: false }} />
           </Stack>
+          <AppAlertHost />
         </NetworkGate>
       </LanguageProvider>
     </WaitingProvider>

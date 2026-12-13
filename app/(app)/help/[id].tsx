@@ -5,7 +5,6 @@ import {
   StyleSheet, 
   ScrollView, 
   ActivityIndicator, 
-  Alert,
   Dimensions,
   TouchableOpacity,
   Share
@@ -14,6 +13,8 @@ import { useTheme } from '../../../context/ThemeContext';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { supabase } from '@/lib/supabase';
 import { ArrowLeft, Share2, Calendar, Tag, Bookmark, BookmarkCheck } from 'lucide-react-native';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const isDesktop = SCREEN_WIDTH >= 1024;

@@ -5,13 +5,14 @@ import {
   StyleSheet,
   TouchableOpacity,
   Modal,
-  Alert,
   ScrollView,
   Platform,
 } from 'react-native';
 import { Bug, X, Bus, MapPin, Flame, BookOpen, Eye, EyeOff, RotateCcw, Bell } from 'lucide-react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { resetTutorial } from '@/components/AppTutorial';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 interface SimpleDebugPanelProps {
   visible: boolean;

@@ -5,7 +5,6 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Alert,
   Dimensions,
   Platform,
   Animated,
@@ -23,6 +22,9 @@ import EditCardModal from '@/components/tracker/EditCardModal';
 import { UserCard } from '@/types/tracker';
 import { useTheme } from '@/context/ThemeContext';
 import { useTutorial } from '@/context/TutorialContext';
+import FeedAdBanner from '@/components/ads/FeedAdBanner';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -102,7 +104,7 @@ export default function TrackerScreen() {
 
   const loadUserCards = async () => {
     try {
-      setLoading(true);
+      if (userCards.length === 0) setLoading(true);
       const { data, error } = await supabase
         .from('user_cards')
         .select('*')
@@ -216,6 +218,7 @@ export default function TrackerScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
       >
+        <FeedAdBanner size="small" containerStyle={styles.adBanner} />
         {loading ? (
           <View style={styles.skeletonContainer}>
             <CardSkeletonLoader />
@@ -479,6 +482,11 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: 24,
+  },
+  adBanner: {
+    marginHorizontal: 0,
+    marginTop: 4,
+    marginBottom: 16,
   },
   cardsContainer: {
     marginBottom: 32,

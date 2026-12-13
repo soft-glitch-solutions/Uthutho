@@ -6,7 +6,7 @@ import {
   loadAdMobSdk,
 } from './initializeAdMob.native';
 
-type GameAdAction = 'detour' | 'fuel' | 'rush' | 'nextRoute';
+export type GameAdAction = 'detour' | 'fuel' | 'rush' | 'nextRoute' | 'adFreePass';
 type RewardedAdInstance = ReturnType<
   AdMobSdk['RewardedAd']['createForAdRequest']
 >;
@@ -29,7 +29,16 @@ export function useGameRewardedAd(onAdError: (error: Error) => void) {
   onAdErrorRef.current = onAdError;
 
   useEffect(() => {
-    if (!adsSupported) return;
+    if (!adsSupported) {
+      pendingRewardRef.current = null;
+      activeActionRef.current = null;
+      showRequestedRef.current = false;
+      loadedRef.current = false;
+      loadingRef.current = false;
+      setActiveAction(null);
+      setAdsAvailable(false);
+      return;
+    }
 
     let active = true;
     const unsubscribe: Array<() => void> = [];
@@ -144,5 +153,9 @@ export function useGameRewardedAd(onAdError: (error: Error) => void) {
     [adsSupported]
   );
 
-  return { activeAction, adsAvailable, showRewardedAd };
+  return {
+    activeAction,
+    adsAvailable: adsSupported && adsAvailable,
+    showRewardedAd,
+  };
 }

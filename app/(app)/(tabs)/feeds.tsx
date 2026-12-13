@@ -6,7 +6,6 @@ import {
   StyleSheet,
   TouchableOpacity,
   RefreshControl,
-  Alert,
   Platform,
   Share,
   Dimensions,
@@ -36,6 +35,7 @@ import Reanimated, { FadeInUp } from 'react-native-reanimated';
 
 import { useAuth } from '@/hook/useAuth';
 import { useTheme } from '@/context/ThemeContext';
+import { useSubscription } from '@/context/SubscriptionContext';
 import { useTutorial } from '@/context/TutorialContext';
 import { useFeedsData } from '@/hook/useFeedsData';
 import { supabase } from '@/lib/supabase';
@@ -51,6 +51,8 @@ import SkeletonLoader from '@/components/feeds/SkeletonLoader';
 import PostCard from '@/components/feeds/PostCard';
 import EmptyPosts from '@/components/feeds/EmptyPosts';
 import FeedAdBanner from '@/components/ads/FeedAdBanner';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const isDesktop = SCREEN_WIDTH >= 1024;
@@ -66,7 +68,7 @@ const buildMobileFeedRows = (posts: Post[], includeAds: boolean): MobileFeedRow[
 
   posts.forEach((post, index) => {
     rows.push({ type: 'post', id: post.id, post });
-    if (includeAds && (index + 1) % 6 === 0) {
+    if (includeAds && (index + 1) % 2 === 0) {
       rows.push({ type: 'ad', id: `feed-ad-${post.id}` });
     }
   });
@@ -679,7 +681,8 @@ const PublicUpdatesSection: React.FC<{
   updates: PublicUpdate[];
   loading: boolean;
   userId: string;
-}> = ({ updates, loading, userId }) => {
+  includeAds?: boolean;
+}> = ({ updates, loading, userId, includeAds = false }) => {
   const { colors } = useTheme();
 
   return (
@@ -715,12 +718,21 @@ const PublicUpdatesSection: React.FC<{
       {updates.length > 0 ? (
         <View style={styles.newsList}>
           {updates.map((item, index) => (
-            <PublicUpdateCard
-              key={item.id}
-              item={item}
-              index={index}
-              userId={userId}
-            />
+            <React.Fragment key={item.id}>
+              <PublicUpdateCard item={item} index={index} userId={userId} />
+              {includeAds && (index + 1) % 2 === 0 && (
+                <FeedAdBanner
+                  integrated
+                  containerStyle={[
+                    styles.newsCard,
+                    {
+                      backgroundColor: colors.card,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                />
+              )}
+            </React.Fragment>
           ))}
         </View>
       ) : (
@@ -812,6 +824,7 @@ const WeekRangeHeader: React.FC<{
 
 export default function FeedsScreen() {
   const { colors } = useTheme();
+  const { isAdFree } = useSubscription();
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const { refs } = useTutorial();
@@ -843,9 +856,7 @@ export default function FeedsScreen() {
     userProfile,
     publicUpdates,
     loadingPublicUpdates,
-    loadPublicUpdates,
     loadFavoriteCommunities,
-    loadAllCommunities,
     onRefresh,
     createPost,
     toggleFavorite,
@@ -855,22 +866,14 @@ export default function FeedsScreen() {
   } = useFeedsData(userId);
 
   const mobileFeedRows = useMemo(
-    () => buildMobileFeedRows(posts, Platform.OS === 'android'),
-    [posts]
+    () => buildMobileFeedRows(posts, Platform.OS === 'android' && !isAdFree),
+    [isAdFree, posts]
   );
 
   const [showPostModal, setShowPostModal] = useState(false);
   const [previewMode, setPreviewMode] = useState(false);
   const [previewCommunity, setPreviewCommunity] = useState<Community | null>(null);
   const [isFollowingPreview, setIsFollowingPreview] = useState(false);
-
-  useEffect(() => {
-    loadAllCommunities();
-  }, [loadAllCommunities]);
-
-  useEffect(() => {
-    loadPublicUpdates();
-  }, [loadPublicUpdates, postFilter]);
 
   useEffect(() => {
     if (params.previewHub && params.hubName) {
@@ -931,8 +934,7 @@ export default function FeedsScreen() {
 
   const handleRefresh = useCallback(async () => {
     await onRefresh();
-    await loadPublicUpdates();
-  }, [onRefresh, loadPublicUpdates]);
+  }, [onRefresh]);
 
   const handleDownloadPost = useCallback(
     (post: Post) => {
@@ -975,8 +977,8 @@ export default function FeedsScreen() {
             updates={publicUpdates}
             loading={loadingPublicUpdates}
             userId={userId}
+            includeAds={Platform.OS === 'android' && !isAdFree}
           />
-          <FeedAdBanner />
         </>
       )}
 
@@ -1065,7 +1067,12 @@ export default function FeedsScreen() {
     </Reanimated.View>
   );
 
-  if (!initialLoadComplete || loading) {
+  const hasVisibleFeedData =
+    posts.length > 0 ||
+    publicUpdates.length > 0 ||
+    communities.some((community) => community.id !== 'all_communities');
+
+  if ((!initialLoadComplete || loading) && !hasVisibleFeedData) {
     return <SkeletonLoader isDesktop={isDesktop} />;
   }
 

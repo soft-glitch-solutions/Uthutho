@@ -1,8 +1,10 @@
 import { useState } from 'react';
-import { Alert, Platform } from 'react-native';
+import { Platform } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system';
 import { supabase } from '@/lib/supabase';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 export const useImageUpload = (updateProfile: (fields: any) => Promise<void>) => {
   const [uploading, setUploading] = useState(false);

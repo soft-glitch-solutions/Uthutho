@@ -1,7 +1,6 @@
 import React from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Platform,
   StyleSheet,
   Text,
@@ -10,56 +9,62 @@ import {
 } from 'react-native';
 import { BadgeCheck, ShieldOff, Sparkles } from 'lucide-react-native';
 import { useTheme } from '@/context/ThemeContext';
+import { useSubscription } from '@/context/SubscriptionContext';
+import { useGameRewardedAd } from '@/components/ads/useGameRewardedAd';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
+
+const formatRemainingTime = (milliseconds: number) => {
+  const totalMinutes = Math.ceil(milliseconds / 60_000);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return `${hours}h ${minutes}m`;
+};
 
 export function AdFreeBanner() {
   const { colors } = useTheme();
+  const { isAdFree, isLoading, remainingPassMs, grantAdFreePass } = useSubscription();
+  const isAndroid = Platform.OS === 'android';
+
+  const handleAdError = (error: Error) => {
+    Alert.alert(
+      'Video unavailable',
+      error.message || 'The rewarded video could not be played. Please try again later.',
+    );
+  };
   const {
-    isAdFree,
-    isConfigured,
-    isLoading,
-    isPurchasing,
-    isRestoring,
-    monthlyPackage,
-    purchase,
-    restore,
-  } = useSubscription();
+    activeAction,
+    adsAvailable,
+    showRewardedAd,
+  } = useGameRewardedAd(handleAdError);
+  const isOpeningVideo = activeAction === 'adFreePass';
 
-  const isWeb = Platform.OS === 'web';
-  const price = monthlyPackage?.product.priceString;
-
-  const handlePurchase = async () => {
-    if (!monthlyPackage) return;
-    try {
-      await purchase(monthlyPackage);
-    } catch (error) {
-      if ((error as { userCancelled?: boolean })?.userCancelled) return;
-      Alert.alert(
-        'Purchase unavailable',
-        error instanceof Error
-          ? error.message
-          : 'Please try again in a moment.',
-      );
-    }
+  const handleWatchAd = () => {
+    showRewardedAd('adFreePass', () => {
+      void grantAdFreePass()
+        .then(() => {
+          Alert.alert(
+            'Ad-free pass activated',
+            'You have 24 hours without ads. Thanks for supporting Uthutho.',
+          );
+        })
+        .catch((error: unknown) => {
+          console.error('Could not activate the ad-free pass:', error);
+          Alert.alert(
+            'Could not activate pass',
+            'The video completed, but the pass could not be saved. Please try again.',
+          );
+        });
+    });
   };
 
-  const handleRestore = async () => {
-    try {
-      const info = await restore();
-      if (!info.entitlements.active.ad_free) {
-        Alert.alert(
-          'No subscription found',
-          'There is no active ad-free subscription to restore for this store account.',
-        );
-      }
-    } catch (error) {
-      Alert.alert(
-        'Restore failed',
-        error instanceof Error
-          ? error.message
-          : 'Please try restoring your subscription again.',
-      );
-    }
-  };
+  const description = isLoading
+    ? 'Checking your ad-free pass…'
+    : isAdFree
+      ? `Enjoy an ad-free experience for ${formatRemainingTime(remainingPassMs)}.`
+      : isAndroid
+        ? 'Watch one short rewarded video to get 24 hours without ads.'
+        : 'Rewarded ad-free passes are available in the Android app.';
 
   return (
     <View
@@ -83,73 +88,41 @@ export function AdFreeBanner() {
         <View style={styles.textBlock}>
           <View style={styles.titleRow}>
             <Text style={[styles.title, { color: colors.text }]}>
-              {isAdFree ? 'Ad-free is active' : 'Go ad-free'}
+              {isAdFree ? 'Ad-free pass active' : 'Go ad-free'}
             </Text>
             {!isAdFree && <Sparkles size={15} color={colors.primary} />}
           </View>
           <Text style={[styles.description, { color: '#a9b2b3' }]}>
-            {isAdFree
-              ? 'Your feed is clear of ads. Thanks for supporting Uthutho.'
-              : isWeb
-                ? 'Subscribe in the Uthutho app for iOS or Android.'
-                : isLoading
-                  ? 'Checking the monthly plan…'
-                  : price
-                    ? `${price} per month · No ads in your feed`
-                    : 'A monthly ad-free plan is not available right now.'}
+            {description}
           </Text>
         </View>
       </View>
 
-      {!isAdFree && !isWeb && (
+      {!isAdFree && isAndroid && (
         <TouchableOpacity
           accessibilityRole="button"
-          accessibilityLabel={
-            price ? `Subscribe for ${price} per month` : 'Ad-free plan unavailable'
-          }
-          disabled={!isConfigured || !monthlyPackage || isLoading || isPurchasing}
-          onPress={handlePurchase}
+          accessibilityLabel="Watch one rewarded video for 24 hours ad-free"
+          disabled={!adsAvailable || isLoading || isOpeningVideo}
+          onPress={handleWatchAd}
           style={[
             styles.subscribeButton,
             { backgroundColor: colors.primary },
-            (!isConfigured || !monthlyPackage || isLoading || isPurchasing) &&
-            styles.disabledButton,
+            (!adsAvailable || isLoading || isOpeningVideo) && styles.disabledButton,
           ]}
-          testID="subscribe-ad-free-button"
+          testID="watch-ad-free-video-button"
         >
-          {isPurchasing ? (
-            <ActivityIndicator size="small" color="#ffffff" />
+          {isOpeningVideo ? (
+            <View style={styles.loadingButtonContent}>
+              <ActivityIndicator size="small" color="#ffffff" />
+              <Text style={styles.subscribeButtonText}>Loading video…</Text>
+            </View>
           ) : (
             <Text style={styles.subscribeButtonText}>
               {isLoading
-                ? 'Loading'
-                : price
-                  ? `Subscribe · ${price}/mo`
-                  : 'Unavailable'}
-            </Text>
-          )}
-        </TouchableOpacity>
-      )}
-
-      {!isAdFree && !isWeb && price && (
-        <Text style={[styles.renewalNote, { color: '#7f8a8b' }]}>
-          Renews monthly. Cancel anytime in your store settings.
-        </Text>
-      )}
-
-      {!isAdFree && !isWeb && isConfigured && (
-        <TouchableOpacity
-          accessibilityRole="button"
-          disabled={isRestoring || isLoading}
-          onPress={handleRestore}
-          style={styles.restoreButton}
-          testID="restore-ad-free-button"
-        >
-          {isRestoring ? (
-            <ActivityIndicator size="small" color={colors.primary} />
-          ) : (
-            <Text style={[styles.restoreText, { color: colors.primary }]}>
-              Restore purchases
+                ? 'Checking pass…'
+                : adsAvailable
+                  ? 'Watch 1 video · 24 hours ad-free'
+                  : 'Video unavailable in this build'}
             </Text>
           )}
         </TouchableOpacity>
@@ -211,20 +184,9 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
   },
-  renewalNote: {
-    fontSize: 11,
-    lineHeight: 15,
-    textAlign: 'center',
-    marginTop: 8,
-  },
-  restoreButton: {
-    minHeight: 36,
+  loadingButtonContent: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 4,
-  },
-  restoreText: {
-    fontSize: 12,
-    fontWeight: '600',
+    gap: 8,
   },
 });

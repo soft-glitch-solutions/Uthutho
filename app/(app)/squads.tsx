@@ -9,8 +9,7 @@ import {
   Image,
   Share,
   Platform,
-  ActivityIndicator,
-  Alert
+  ActivityIndicator
 } from 'react-native';
 import {
   Users,
@@ -43,6 +42,8 @@ import { CreateSquadModal } from '@/components/squads/CreateSquadModal';
 import { PostModal } from '@/components/squads/PostModal';
 import { ContributeModal } from '@/components/squads/ContributeModal';
 import SquadsSkeleton from '@/components/home/skeletons/ServicesSkeleton';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 const BRAND_COLOR = '#1ea2b1';
 

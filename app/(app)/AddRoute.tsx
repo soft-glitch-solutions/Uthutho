@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, Button, Alert, TextInput } from 'react-native';
+import { View, Text, StyleSheet, Button, TextInput } from 'react-native';
 import { useRouter } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { useTheme } from '@/context/ThemeContext';
 import DropDownPicker from 'react-native-dropdown-picker';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 // ... existing imports ...
 

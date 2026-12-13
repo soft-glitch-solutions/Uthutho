@@ -8,8 +8,7 @@ import {
   TextInput,
   KeyboardAvoidingView,
   Platform,
-  ActivityIndicator,
-  Alert
+  ActivityIndicator
 } from 'react-native';
 import { Stack, router } from 'expo-router';
 import { useTheme } from '@/context/ThemeContext';
@@ -26,6 +25,8 @@ import {
 } from 'lucide-react-native';
 import { BlurView } from 'expo-blur';
 import { Animated, Easing } from 'react-native';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 export default function EditProfileScreen() {
   const { colors } = useTheme();

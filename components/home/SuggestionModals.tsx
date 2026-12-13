@@ -8,11 +8,12 @@ import {
   TextInput,
   ActivityIndicator,
   ScrollView,
-  Alert,
   Platform,
 } from 'react-native';
 import { X, MapPin, Route, ChevronDown } from 'lucide-react-native';
 import { supabase } from '@/lib/supabase';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 // ─── Shared helpers ──────────────────────────────────────────────────────────
 

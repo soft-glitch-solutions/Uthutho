@@ -1,10 +1,12 @@
 // components/journey/hooks/useJourneyActions.ts
-import { Alert, Share } from 'react-native';
+import { Share } from 'react-native';
 import { useRouter } from 'expo-router';
 import { supabase } from '@/lib/supabase';
 import * as Location from 'expo-location';
 import { useJourneyContext } from '@/context/JourneyContext';
 import Constants from 'expo-constants';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 export function useJourneyActions(
   currentUserId: string,

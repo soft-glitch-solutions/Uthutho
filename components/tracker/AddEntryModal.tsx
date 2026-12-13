@@ -8,12 +8,13 @@ import {
   ScrollView,
   TextInput,
   Image,
-  Alert,
 } from 'react-native';
 import { X, TrendingDown, TrendingUp } from 'lucide-react-native';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hook/useAuth';
 import { UserCard } from '@/types/tracker';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 const CARD_TYPES = {
   myciti: {

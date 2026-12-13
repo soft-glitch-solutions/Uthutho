@@ -6,13 +6,14 @@ import {
   TouchableOpacity,
   Text,
   StyleSheet,
-  Alert,
   ActivityIndicator,
   Dimensions,
 } from 'react-native';
 import { PostCreationProps } from '@/types';
 import { useRouter } from 'expo-router';
 import { useTheme } from '@/context/ThemeContext';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const isDesktop = SCREEN_WIDTH >= 1024;

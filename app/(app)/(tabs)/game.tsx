@@ -5,7 +5,6 @@ import {
   TouchableOpacity,
   StyleSheet,
   Modal,
-  Alert,
   StatusBar,
   ScrollView,
   BackHandler,
@@ -26,7 +25,9 @@ import Svg, {
 } from 'react-native-svg';
 import RouteGameCanvas from '@/components/routes/RouteGameCanvas';
 import RouteGameMetrics from '@/components/routes/RouteGameMetrics';
-import { useGameRewardedAd } from '@/components/ads/useGameRewardedAd.native';
+import { useGameRewardedAd } from '@/components/ads/useGameRewardedAd';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 /* ============================================================
    TYPES & CONSTANTS

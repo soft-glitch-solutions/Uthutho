@@ -6,7 +6,6 @@ import {
   ScrollView,
   Pressable,
   Modal,
-  Alert,
   TextInput,
   TouchableOpacity,
   Dimensions,
@@ -18,6 +17,8 @@ import { supabase } from '../../lib/supabase';
 import { Route as RouteIcon, MapPin, Clock, DollarSign, Bookmark, BookmarkCheck, ArrowLeft, Users, TrendingUp, Shield, Trophy, MessageCircle } from 'lucide-react-native';
 import { useAuth } from '@/hook/useAuth';
 import { useFavorites } from '@/hook/useFavorites';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const isDesktop = SCREEN_WIDTH >= 1024;

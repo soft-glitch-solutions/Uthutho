@@ -1,6 +1,20 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Activity, Info, LocateFixed, Radar, RefreshCw, Toilet, TriangleAlert, Wifi } from 'lucide-react-native';
+import {
+  Activity,
+  BriefcaseBusiness,
+  Bus,
+  Home,
+  Info,
+  LocateFixed,
+  MapPin,
+  MoreHorizontal,
+  Radar,
+  RefreshCw,
+  Toilet,
+  TriangleAlert,
+  Wifi,
+} from 'lucide-react-native';
 
 interface HomeMapControlsProps {
   surfaceBg: string;
@@ -29,16 +43,10 @@ export default function HomeMapControls({
   onTogglePerimeters,
   onRefresh,
 }: HomeMapControlsProps) {
+  const [showMoreControls, setShowMoreControls] = useState(false);
+
   return (
     <View style={[styles.rightControls, { top }]} pointerEvents="box-none">
-      <ControlButton
-        surfaceBg={surfaceBg}
-        borderColor={borderColor}
-        onPress={onShowLegend}
-        accessibilityLabel="Map legend information"
-      >
-        <Info size={20} color={accentColor} />
-      </ControlButton>
       <ControlButton
         surfaceBg={surfaceBg}
         borderColor={borderColor}
@@ -47,27 +55,127 @@ export default function HomeMapControls({
       >
         <LocateFixed size={20} color={accentColor} />
       </ControlButton>
-      <ControlButton
-        surfaceBg={showAllPerimeters ? '#10b981' : surfaceBg}
-        borderColor={showAllPerimeters ? '#10b981' : borderColor}
-        onPress={onTogglePerimeters}
-        accessibilityLabel="Toggle 100m start perimeters"
-      >
-        <Radar size={20} color={showAllPerimeters ? '#ffffff' : textColor} />
-      </ControlButton>
-      <ControlButton
+      <View style={styles.moreControlsWrap}>
+        <ControlButton
+          surfaceBg={surfaceBg}
+          borderColor={borderColor}
+          onPress={() => setShowMoreControls((visible) => !visible)}
+          accessibilityLabel={showMoreControls ? 'Hide map options' : 'Show map options'}
+        >
+          <MoreHorizontal size={20} color={textColor} />
+        </ControlButton>
+        {showMoreControls && (
+          <View style={styles.moreControls}>
+            <ControlButton
+              surfaceBg={surfaceBg}
+              borderColor={borderColor}
+              onPress={onShowLegend}
+              accessibilityLabel="Map legend information"
+            >
+              <Info size={20} color={accentColor} />
+            </ControlButton>
+            <ControlButton
+              surfaceBg={showAllPerimeters ? '#10b981' : surfaceBg}
+              borderColor={showAllPerimeters ? '#10b981' : borderColor}
+              onPress={onTogglePerimeters}
+              accessibilityLabel="Toggle 100m start perimeters"
+            >
+              <Radar size={20} color={showAllPerimeters ? '#ffffff' : textColor} />
+            </ControlButton>
+            <ControlButton
+              surfaceBg={surfaceBg}
+              borderColor={borderColor}
+              onPress={onRefresh}
+              accessibilityLabel="Refresh stops and location"
+            >
+              {isRefreshing ? (
+                <ActivityIndicator size="small" color={accentColor} />
+              ) : (
+                <RefreshCw size={18} color={textColor} />
+              )}
+            </ControlButton>
+          </View>
+        )}
+      </View>
+    </View>
+  );
+}
+
+interface HomeMapQuickDestinationsProps {
+  surfaceBg: string;
+  borderColor: string;
+  textColor: string;
+  homeLabel?: string;
+  workLabel?: string;
+  onPressHome: () => void;
+  onPressWork: () => void;
+}
+
+export function HomeMapQuickDestinations({
+  surfaceBg,
+  borderColor,
+  textColor,
+  homeLabel,
+  workLabel,
+  onPressHome,
+  onPressWork,
+}: HomeMapQuickDestinationsProps) {
+  return (
+    <View style={styles.destinationRow}>
+      <DestinationButton
+        icon={<Home size={15} color="#1ea2b1" />}
+        title="Home"
+        subtitle={homeLabel || 'Set address'}
         surfaceBg={surfaceBg}
         borderColor={borderColor}
-        onPress={onRefresh}
-        accessibilityLabel="Refresh stops and location"
-      >
-        {isRefreshing ? (
-          <ActivityIndicator size="small" color={accentColor} />
-        ) : (
-          <RefreshCw size={18} color={textColor} />
-        )}
-      </ControlButton>
+        textColor={textColor}
+        onPress={onPressHome}
+      />
+      <DestinationButton
+        icon={<BriefcaseBusiness size={15} color="#f18f01" />}
+        title="Work"
+        subtitle={workLabel || 'Set address'}
+        surfaceBg={surfaceBg}
+        borderColor={borderColor}
+        textColor={textColor}
+        onPress={onPressWork}
+      />
     </View>
+  );
+}
+
+function DestinationButton({
+  icon,
+  title,
+  subtitle,
+  surfaceBg,
+  borderColor,
+  textColor,
+  onPress,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  subtitle: string;
+  surfaceBg: string;
+  borderColor: string;
+  textColor: string;
+  onPress: () => void;
+}) {
+  return (
+    <TouchableOpacity
+      accessibilityRole="button"
+      accessibilityLabel={`${title}: ${subtitle}`}
+      onPress={onPress}
+      style={[styles.destinationButton, { backgroundColor: surfaceBg, borderColor }]}
+    >
+      {icon}
+      <View style={styles.destinationText}>
+        <Text style={[styles.destinationTitle, { color: textColor }]}>{title}</Text>
+        <Text style={[styles.destinationSubtitle, { color: textColor }]} numberOfLines={1}>
+          {subtitle}
+        </Text>
+      </View>
+    </TouchableOpacity>
   );
 }
 
@@ -76,6 +184,8 @@ interface HomeMapLayerTogglesProps {
   borderColor: string;
   textColor: string;
   showTraffic: boolean;
+  showStops: boolean;
+  showHubs: boolean;
   showRestrooms: boolean;
   showWifi: boolean;
   showIncidents: boolean;
@@ -83,6 +193,8 @@ interface HomeMapLayerTogglesProps {
   wifiCount: number;
   incidentCount: number;
   onToggleTraffic: () => void;
+  onToggleStops: () => void;
+  onToggleHubs: () => void;
   onToggleRestrooms: () => void;
   onToggleWifi: () => void;
   onToggleIncidents: () => void;
@@ -93,6 +205,8 @@ export function HomeMapLayerToggles({
   borderColor,
   textColor,
   showTraffic,
+  showStops,
+  showHubs,
   showRestrooms,
   showWifi,
   showIncidents,
@@ -100,6 +214,8 @@ export function HomeMapLayerToggles({
   wifiCount,
   incidentCount,
   onToggleTraffic,
+  onToggleStops,
+  onToggleHubs,
   onToggleRestrooms,
   onToggleWifi,
   onToggleIncidents,
@@ -110,6 +226,26 @@ export function HomeMapLayerToggles({
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={styles.layerBarContent}
     >
+      <LayerToggle
+        label="All stops"
+        color="#1ea2b1"
+        active={showStops}
+        surfaceBg={surfaceBg}
+        borderColor={borderColor}
+        textColor={textColor}
+        onPress={onToggleStops}
+        icon={<MapPin size={13} color={showStops ? '#ffffff' : '#1ea2b1'} />}
+      />
+      <LayerToggle
+        label="All hubs"
+        color="#8b5cf6"
+        active={showHubs}
+        surfaceBg={surfaceBg}
+        borderColor={borderColor}
+        textColor={textColor}
+        onPress={onToggleHubs}
+        icon={<Bus size={13} color={showHubs ? '#ffffff' : '#8b5cf6'} />}
+      />
       <LayerToggle
         label="Traffic"
         color="#10b981"
@@ -177,6 +313,8 @@ function LayerToggle({
 }: LayerToggleProps) {
   return (
     <TouchableOpacity
+      accessibilityRole="button"
+      accessibilityLabel={label}
       onPress={onPress}
       style={[
         styles.layerChip,
@@ -246,8 +384,49 @@ const styles = StyleSheet.create({
   rightControls: {
     position: 'absolute',
     right: 14,
-    gap: 10,
+    gap: 9,
     zIndex: 20,
+  },
+  moreControlsWrap: {
+    alignItems: 'flex-end',
+    gap: 8,
+  },
+  moreControls: {
+    gap: 8,
+    alignItems: 'flex-end',
+  },
+  destinationRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 8,
+  },
+  destinationButton: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 11,
+    borderRadius: 14,
+    borderWidth: 1,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.14,
+    shadowRadius: 5,
+    elevation: 4,
+  },
+  destinationText: {
+    flex: 1,
+    minWidth: 0,
+  },
+  destinationTitle: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  destinationSubtitle: {
+    fontSize: 10,
+    opacity: 0.7,
   },
   mapControlBtn: {
     width: 44,

@@ -7,7 +7,6 @@ import {
   ScrollView,
   TouchableOpacity,
   RefreshControl,
-  Alert,
   Platform,
   Image,
 } from 'react-native';
@@ -32,6 +31,8 @@ import {
 } from 'lucide-react-native';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hook/useAuth';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 interface TransportService {
   id: string;

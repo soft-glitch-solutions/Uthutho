@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Image, ActivityIndicator, Pressable, TextInput, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Image, ActivityIndicator, Pressable, TextInput } from 'react-native';
 import { useLocalSearchParams, router } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { useTheme } from '../../context/ThemeContext';
 import { Send, MapPin, User } from 'lucide-react-native';
 import { useProfile } from '@/hook/useProfile';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 export default function HubPostDetailsScreen() {
   const { postId } = useLocalSearchParams();

@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, Button, StyleSheet, Alert, Modal, TouchableOpacity } from 'react-native';
+import { View, Text, TextInput, Button, StyleSheet, Modal, TouchableOpacity } from 'react-native';
 import { useRouter } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { useTheme } from '@/context/ThemeContext';
 import { CheckCircle } from "lucide-react-native";
 import WarningModal from '@/components/WarningModal';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 export default function AddHub() {
   const { colors } = useTheme();

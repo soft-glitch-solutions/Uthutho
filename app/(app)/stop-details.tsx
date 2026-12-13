@@ -10,7 +10,6 @@ import {
   FlatList,
   Linking,
   Platform,
-  Alert,
   Dimensions,
   Animated,
 } from 'react-native';
@@ -39,6 +38,8 @@ import {
 import * as Sharing from 'expo-sharing';
 import { formatTimeAgo } from '../../components/utils';
 import SuggestRouteForStopModal from '../../components/home/SuggestRouteForStopModal';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 const ORANGE = '#f97316';
 

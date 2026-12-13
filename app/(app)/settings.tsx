@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Switch, ScrollView, Linking, Platform, Alert, Animated } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Switch, ScrollView, Linking, Platform, Animated } from 'react-native';
 import { Bell, Lock, Info, Shield, ChevronRight, MessageSquare, FileText, HelpCircle, ExternalLink, ArrowLeft, Monitor, Moon, Sun } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { useTheme, type ThemeMode } from '../../context/ThemeContext';
 import * as WebBrowser from 'expo-web-browser';
 import { useAuth } from '@/hook/useAuth';
 import { sendPushNotificationByUserId } from '@/services/pushNotificationService';
+import { useSubscription } from '@/context/SubscriptionContext';
 
 import { supabase } from '@/lib/supabase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -56,7 +57,10 @@ const SettingsSkeleton = () => {
 
 export default function SettingsScreen() {
   const { colors, themeMode, setThemeMode } = useTheme();
+  const { isAdFree, remainingPassMs, disableAdFreePass } = useSubscription();
   const [notificationsEnabled, setNotificationsEnabled] = useState(true);
+  const [disablingPass, setDisablingPass] = useState(false);
+  const [passActionMessage, setPassActionMessage] = useState('');
   const router = useRouter();
   const { user, loading } = useAuth();
 
@@ -84,7 +88,19 @@ export default function SettingsScreen() {
     }
   };
 
-
+  const handleDisableAdFreePass = async () => {
+    setDisablingPass(true);
+    setPassActionMessage('');
+    try {
+      await disableAdFreePass();
+      setPassActionMessage('Ad-free pass disabled. Standard ads may appear in supported Android builds.');
+    } catch (error) {
+      console.error('Could not disable the ad-free pass:', error);
+      setPassActionMessage('Could not disable the pass. Please try again.');
+    } finally {
+      setDisablingPass(false);
+    }
+  };
 
   if (loading) return <SettingsSkeleton />;
 
@@ -160,6 +176,46 @@ export default function SettingsScreen() {
                 thumbColor={colors.card}
               />
             </View>
+          </View>
+        </View>
+
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: colors.mutedText }]}>AD TESTING</Text>
+          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <View style={styles.settingRow}>
+              <View style={[styles.iconBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                <Info size={20} color={BRAND_COLOR} />
+              </View>
+              <View style={styles.settingTexts}>
+                <Text style={[styles.settingTitle, { color: colors.text }]}>Ad-free pass</Text>
+                <Text style={[styles.settingSubtitle, { color: colors.mutedText }]}>
+                  {isAdFree
+                    ? `${Math.floor(remainingPassMs / 3_600_000)}h ${Math.ceil((remainingPassMs % 3_600_000) / 60_000)}m remaining.`
+                    : 'No active pass. Rewarded game ads remain available.'}
+                </Text>
+              </View>
+            </View>
+            <TouchableOpacity
+              testID="disable-ad-free-pass"
+              accessibilityRole="button"
+              accessibilityLabel="Disable ad-free pass for ad testing"
+              accessibilityState={{ disabled: !isAdFree || disablingPass }}
+              disabled={!isAdFree || disablingPass}
+              onPress={handleDisableAdFreePass}
+              style={[
+                styles.passActionButton,
+                { backgroundColor: colors.primary, opacity: !isAdFree || disablingPass ? 0.55 : 1 },
+              ]}
+            >
+              <Text style={styles.passActionText}>
+                {disablingPass ? 'Disabling...' : isAdFree ? 'Disable pass for testing' : 'No active pass'}
+              </Text>
+            </TouchableOpacity>
+            {!!passActionMessage && (
+              <Text style={[styles.passActionMessage, { color: colors.mutedText }]}>
+                {passActionMessage}
+              </Text>
+            )}
           </View>
         </View>
 
@@ -240,6 +296,9 @@ const styles = StyleSheet.create({
   settingTexts: { flex: 1 },
   settingTitle: { fontSize: 15, fontWeight: 'bold', color: '#FFF', fontStyle: 'italic', flex: 1 },
   settingSubtitle: { fontSize: 12, fontWeight: '600', color: '#444', marginTop: 2 },
+  passActionButton: { marginHorizontal: 16, marginBottom: 8, minHeight: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
+  passActionText: { color: '#fff', fontSize: 14, fontWeight: '800' },
+  passActionMessage: { paddingHorizontal: 16, paddingBottom: 16, fontSize: 12, fontWeight: '600' },
   devSection: { alignItems: 'center', marginTop: 12 },
   devLabel: { fontSize: 9, fontWeight: '900', color: '#222', letterSpacing: 1.5 },
   devName: { fontSize: 14, fontWeight: 'bold', color: BRAND_COLOR, fontStyle: 'italic', marginTop: 4 },

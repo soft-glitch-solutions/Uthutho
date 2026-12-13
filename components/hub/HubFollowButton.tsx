@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Alert } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { supabase } from '@/lib/supabase';
 import { Bookmark, BookmarkCheck, Users } from "lucide-react-native";
 import { useAuth } from '@/hook/useAuth';
 import { useFavorites } from '@/hook/useFavorites';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 interface HubFollowButtonProps {
   hubId: string;

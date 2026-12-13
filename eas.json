@@ -1,3 +1,4 @@
+
 {
   "cli": {
     "version": ">= 15.0.12",
@@ -7,7 +8,10 @@
     "development": {
       "environment": "development",
       "developmentClient": true,
-      "distribution": "internal"
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      }
     },
     "preview": {
       "environment": "preview",
@@ -18,7 +22,11 @@
     },
     "production": {
       "environment": "production",
-      "autoIncrement": true
+      "autoIncrement": true,
+      "node": "22.13.0",
+      "android": {
+        "buildType": "apk"
+      }
     }
   },
   "submit": {

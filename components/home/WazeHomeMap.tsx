@@ -9,6 +9,7 @@ import {
 import { useTheme } from '@/context/ThemeContext';
 import { getHomeMapApiKey, STOP_PERIMETER_METERS } from '@/utils/mapConfig';
 import type { OsmAmenityPin, RoadIncidentPin } from '@/services/osmMapDataService';
+import { getRoadRouteGeometry } from '@/services/roadRouteService';
 import {
   MapView,
   Marker,
@@ -264,6 +265,7 @@ function createUserPinSvg(isDark: boolean): string {
       <circle cx="24" cy="24" r="22" fill="${UTHUTHO_TEAL}" fill-opacity="0.22" />
       <circle cx="24" cy="24" r="14" fill="${UTHUTHO_TEAL}" stroke="${ring}" stroke-width="3.5" />
       <path d="M24 14 L30 28 L24 24.5 L18 28 Z" fill="#ffffff" />
+      <circle cx="24" cy="23.5" r="3" fill="${HIGHWAY_ORANGE}" stroke="#ffffff" stroke-width="1" />
     </svg>
   `.trim();
   return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
@@ -381,6 +383,7 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
   const focusMarkerRef = useRef<any>(null);
   const focusCircleRef = useRef<any>(null);
   const walkingLineRef = useRef<any>(null);
+  const walkingRouteRequestRef = useRef(0);
   const activeJourneyRouteRef = useRef<any>(null);
   const lastFocusKeyRef = useRef<string | null>(null);
   const journeyRouteRequestRef = useRef(0);
@@ -402,6 +405,11 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
   const [useFallbackMap, setUseFallbackMap] = useState(false);
   const [googleAuthWarning, setGoogleAuthWarning] = useState<string | null>(null);
   const [mapZoom, setMapZoom] = useState(15);
+  const selectedStopForRoute = stops.find((stop) => stop.id === selectedStopId) || null;
+  const walkingRouteKey =
+    userLocation && selectedStopForRoute
+      ? `${userLocation.lat},${userLocation.lng}:${selectedStopForRoute.latitude},${selectedStopForRoute.longitude}`
+      : '';
 
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
@@ -973,34 +981,73 @@ const WebGoogleHomeMap: React.FC<WazeHomeMapProps> = ({
         }
       });
 
-      if (walkingLineRef.current) {
-        walkingLineRef.current.setMap(null);
-        walkingLineRef.current = null;
-      }
-
-      const selectedStop = stops.find((s) => s.id === selectedStopId);
-      if (userLocation && selectedStop) {
-        const lineColor = selectedStop.isWithinPerimeter ? READY_GREEN : UTHUTHO_TEAL;
-        const path = [
-          { lat: userLocation.lat, lng: userLocation.lng },
-          { lat: selectedStop.latitude, lng: selectedStop.longitude },
-        ];
-        walkingLineRef.current = new gmaps.Polyline({
-          map,
-          path,
-          geodesic: true,
-          strokeColor: lineColor,
-          strokeOpacity: 0.75,
-          strokeWeight: 3.5,
-          zIndex: 80,
-        });
-      }
-
     } catch (err) {
       console.warn('Google Maps overlay error, switching to fallback map:', err);
       setUseFallbackMap(true);
     }
   }, [stops, selectedStopId, userLocation, showAllPerimeters, isDark, mapZoom, mapsReady, useFallbackMap]);
+
+  useEffect(() => {
+    const requestId = ++walkingRouteRequestRef.current;
+    const map = mapInstanceRef.current;
+    const gmaps = (window as any).google?.maps;
+
+    if (walkingLineRef.current) {
+      walkingLineRef.current.setMap(null);
+      walkingLineRef.current = null;
+    }
+    if (
+      useFallbackMap ||
+      !mapsReady ||
+      !map ||
+      !gmaps ||
+      !userLocation ||
+      !selectedStopForRoute
+    ) {
+      return;
+    }
+
+    getRoadRouteGeometry(
+      { latitude: userLocation.lat, longitude: userLocation.lng },
+      {
+        latitude: selectedStopForRoute.latitude,
+        longitude: selectedStopForRoute.longitude,
+      },
+      'WALKING'
+    )
+      .then((route) => {
+        if (requestId !== walkingRouteRequestRef.current || !route || route.points.length < 2) {
+          return;
+        }
+        walkingLineRef.current = new gmaps.Polyline({
+          map,
+          path: route.points.map((point) => ({
+            lat: point.latitude,
+            lng: point.longitude,
+          })),
+          strokeColor: selectedStopForRoute.isWithinPerimeter ? READY_GREEN : UTHUTHO_TEAL,
+          strokeOpacity: 0.75,
+          strokeWeight: 3.5,
+          zIndex: 80,
+        });
+      })
+      .catch((error: unknown) => {
+        if (requestId === walkingRouteRequestRef.current) {
+          console.warn('Could not load a road route to the selected stop:', error);
+        }
+      });
+
+    return () => {
+      if (requestId === walkingRouteRequestRef.current) {
+        walkingRouteRequestRef.current += 1;
+      }
+    };
+  }, [
+    mapsReady,
+    selectedStopForRoute?.isWithinPerimeter,
+    useFallbackMap,
+    walkingRouteKey,
+  ]);
 
   const journeyPathKey = journeyPath.map((point) => `${point.latitude},${point.longitude}`).join('|');
   useEffect(() => {
@@ -1173,6 +1220,7 @@ function buildLeafletHtml(isDark: boolean): string {
       background: transparent !important;
     }
     .waze-user-puck {
+      position: relative;
       width: 34px;
       height: 34px;
       border-radius: 50%;
@@ -1190,6 +1238,18 @@ function buildLeafletHtml(isDark: boolean): string {
       border-right: 6px solid transparent;
       border-bottom: 12px solid #ffffff;
       transform: translateY(-1px);
+    }
+    .waze-user-dot {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 7px;
+      height: 7px;
+      border: 1px solid #ffffff;
+      border-radius: 50%;
+      background: ${HIGHWAY_ORANGE};
+      z-index: 1;
+      transform: translate(-50%, -50%);
     }
     .stop-pin {
       border-radius: 50%;
@@ -1244,6 +1304,8 @@ function buildLeafletHtml(isDark: boolean): string {
     let userMarker = null;
     let userAccuracy = null;
     let walkingLine = null;
+    let walkingRouteKey = '';
+    let walkingRouteRequest = 0;
     let journeyLine = null;
     let stopLayers = {};
     let hubLayers = {};
@@ -1282,7 +1344,7 @@ function buildLeafletHtml(isDark: boolean): string {
         const ll = [state.userLocation.lat, state.userLocation.lng];
         if (!userMarker) {
           const icon = L.divIcon({
-            html: '<div class="waze-user-puck"><div class="waze-user-arrow"></div></div>',
+            html: '<div class="waze-user-puck"><div class="waze-user-arrow"></div><div class="waze-user-dot"></div></div>',
             className: '',
             iconSize: [34, 34],
             iconAnchor: [17, 17]
@@ -1584,26 +1646,44 @@ function buildLeafletHtml(isDark: boolean): string {
       }
 
       const selectedStop = (state.stops || []).find((s) => s.id === state.selectedStopId);
-      if (state.userLocation && selectedStop) {
-        const pts = [
-          [state.userLocation.lat, state.userLocation.lng],
-          [selectedStop.latitude, selectedStop.longitude]
-        ];
-        const lineColor = selectedStop.isWithinPerimeter ? '${READY_GREEN}' : '${UTHUTHO_TEAL}';
-        if (!walkingLine) {
-          walkingLine = L.polyline(pts, {
-            color: lineColor,
-            weight: 3.5,
-            opacity: 0.85,
-            dashArray: '8, 8'
-          }).addTo(map);
-        } else {
-          walkingLine.setLatLngs(pts);
-          walkingLine.setStyle({ color: lineColor });
+      const selectedRouteKey = state.userLocation && selectedStop
+        ? [state.userLocation.lat, state.userLocation.lng, selectedStop.latitude, selectedStop.longitude]
+          .map(function(value) { return Number(value).toFixed(3); }).join(':')
+        : '';
+      if (selectedRouteKey !== walkingRouteKey) {
+        walkingRouteKey = selectedRouteKey;
+        const requestId = ++walkingRouteRequest;
+        if (walkingLine) {
+          map.removeLayer(walkingLine);
+          walkingLine = null;
         }
-      } else if (walkingLine) {
-        map.removeLayer(walkingLine);
-        walkingLine = null;
+        if (selectedRouteKey && state.userLocation && selectedStop) {
+          const coordinateString = state.userLocation.lng + ',' + state.userLocation.lat + ';' +
+            selectedStop.longitude + ',' + selectedStop.latitude;
+          fetch('https://router.project-osrm.org/route/v1/driving/' + coordinateString + '?overview=full&geometries=geojson&steps=false')
+            .then(function(response) {
+              return response.ok ? response.json() : Promise.reject(new Error('Road router unavailable'));
+            })
+            .then(function(result) {
+              const coordinates = result.routes && result.routes[0] && result.routes[0].geometry && result.routes[0].geometry.coordinates;
+              if (requestId !== walkingRouteRequest || !coordinates || coordinates.length < 2) return;
+              const points = coordinates.map(function(point) { return [point[1], point[0]]; });
+              const lineColor = selectedStop.isWithinPerimeter ? '${READY_GREEN}' : '${UTHUTHO_TEAL}';
+              walkingLine = L.polyline(points, {
+                color: lineColor,
+                weight: 3.5,
+                opacity: 0.85,
+                dashArray: '8, 8'
+              }).addTo(map);
+            })
+            .catch(function(error) {
+              if (requestId === walkingRouteRequest) console.warn('Could not route to selected stop:', error);
+            });
+        }
+      } else if (walkingLine && selectedStop) {
+        walkingLine.setStyle({
+          color: selectedStop.isWithinPerimeter ? '${READY_GREEN}' : '${UTHUTHO_TEAL}'
+        });
       }
     };
 
@@ -1671,6 +1751,8 @@ function buildMobileGoogleHtml(apiKey: string, isDark: boolean): string {
     let userMarker = null;
     let userCircle = null;
     let walkingLine = null;
+    let walkingRouteKey = '';
+    let walkingRouteRequest = 0;
     let journeyLine = null;
     let stopOverlays = {};
     let hubMarkers = {};
@@ -2147,27 +2229,45 @@ function buildMobileGoogleHtml(apiKey: string, isDark: boolean): string {
       updateJourneyRoute(state);
 
       const selectedStop = (state.stops || []).find((s) => s.id === state.selectedStopId);
-      if (state.userLocation && selectedStop) {
-        const path = [
-          { lat: state.userLocation.lat, lng: state.userLocation.lng },
-          { lat: selectedStop.latitude, lng: selectedStop.longitude }
-        ];
-        const lineColor = selectedStop.isWithinPerimeter ? '${READY_GREEN}' : '${UTHUTHO_TEAL}';
-        if (!walkingLine) {
-          walkingLine = new google.maps.Polyline({
-            map: map,
-            path: path,
-            strokeColor: lineColor,
-            strokeOpacity: 0.85,
-            strokeWeight: 3.5
-          });
-        } else {
-          walkingLine.setPath(path);
-          walkingLine.setOptions({ strokeColor: lineColor });
-          walkingLine.setMap(map);
+      const selectedRouteKey = state.userLocation && selectedStop
+        ? [state.userLocation.lat, state.userLocation.lng, selectedStop.latitude, selectedStop.longitude]
+          .map(function(value) { return Number(value).toFixed(3); }).join(':')
+        : '';
+      if (selectedRouteKey !== walkingRouteKey) {
+        walkingRouteKey = selectedRouteKey;
+        const requestId = ++walkingRouteRequest;
+        if (walkingLine) {
+          walkingLine.setMap(null);
+          walkingLine = null;
         }
-      } else if (walkingLine) {
-        walkingLine.setMap(null);
+        if (selectedRouteKey && state.userLocation && selectedStop) {
+          const coordinateString = state.userLocation.lng + ',' + state.userLocation.lat + ';' +
+            selectedStop.longitude + ',' + selectedStop.latitude;
+          fetch('https://router.project-osrm.org/route/v1/driving/' + coordinateString + '?overview=full&geometries=geojson&steps=false')
+            .then(function(response) {
+              return response.ok ? response.json() : Promise.reject(new Error('Road router unavailable'));
+            })
+            .then(function(result) {
+              const coordinates = result.routes && result.routes[0] && result.routes[0].geometry && result.routes[0].geometry.coordinates;
+              if (requestId !== walkingRouteRequest || !coordinates || coordinates.length < 2) return;
+              const path = coordinates.map(function(point) { return { lat: point[1], lng: point[0] }; });
+              const lineColor = selectedStop.isWithinPerimeter ? '${READY_GREEN}' : '${UTHUTHO_TEAL}';
+              walkingLine = new google.maps.Polyline({
+                map: map,
+                path: path,
+                strokeColor: lineColor,
+                strokeOpacity: 0.85,
+                strokeWeight: 3.5
+              });
+            })
+            .catch(function(error) {
+              if (requestId === walkingRouteRequest) console.warn('Could not route to selected stop:', error);
+            });
+        }
+      } else if (walkingLine && selectedStop) {
+        walkingLine.setOptions({
+          strokeColor: selectedStop.isWithinPerimeter ? '${READY_GREEN}' : '${UTHUTHO_TEAL}'
+        });
       }
     };
 
@@ -2453,8 +2553,50 @@ const NativeMobileHomeMap: React.FC<WazeHomeMapProps> = ({
   const mapRef = useRef<any>(null);
   const [ready, setReady] = useState(false);
   const [mapZoom, setMapZoom] = useState(15);
+  const [selectedStopRoute, setSelectedStopRoute] = useState<
+    Array<{ latitude: number; longitude: number }>
+  >([]);
   const lastFocusKeyRef = useRef<string | null>(null);
   const lastJourneyFitKeyRef = useRef<string | null>(null);
+  const hasCenteredOnUserRef = useRef(false);
+  const walkingRouteRequestRef = useRef(0);
+  const selectedStop = stops.find((stop) => stop.id === selectedStopId) || null;
+
+  useEffect(() => {
+    const requestId = ++walkingRouteRequestRef.current;
+    if (!userLocation || !selectedStop) {
+      setSelectedStopRoute([]);
+      return;
+    }
+
+    getRoadRouteGeometry(
+      { latitude: userLocation.lat, longitude: userLocation.lng },
+      { latitude: selectedStop.latitude, longitude: selectedStop.longitude },
+      'WALKING'
+    )
+      .then((route) => {
+        if (requestId === walkingRouteRequestRef.current) {
+          setSelectedStopRoute(route?.points || []);
+        }
+      })
+      .catch((error: unknown) => {
+        if (requestId === walkingRouteRequestRef.current) {
+          setSelectedStopRoute([]);
+          console.warn('Could not load a road route to the selected stop:', error);
+        }
+      });
+
+    return () => {
+      if (requestId === walkingRouteRequestRef.current) {
+        walkingRouteRequestRef.current += 1;
+      }
+    };
+  }, [
+    selectedStop?.latitude,
+    selectedStop?.longitude,
+    userLocation?.lat,
+    userLocation?.lng,
+  ]);
 
   const initialRegion = useMemo(() => {
     const center = userLocation
@@ -2474,6 +2616,7 @@ const NativeMobileHomeMap: React.FC<WazeHomeMapProps> = ({
     const map = mapRef.current;
 
     if (followUser && userLocation) {
+      hasCenteredOnUserRef.current = true;
       map.animateToRegion(
         {
           latitude: userLocation.lat,
@@ -2512,6 +2655,20 @@ const NativeMobileHomeMap: React.FC<WazeHomeMapProps> = ({
           edgePadding: { top: 80, right: 60, bottom: 160, left: 60 },
           animated: true,
         }
+      );
+      return;
+    }
+
+    if (userLocation && !hasCenteredOnUserRef.current) {
+      hasCenteredOnUserRef.current = true;
+      map.animateToRegion(
+        {
+          latitude: userLocation.lat,
+          longitude: userLocation.lng,
+          latitudeDelta: 0.03,
+          longitudeDelta: 0.03,
+        },
+        450
       );
     }
   }, [ready, userLocation, focusLocation, journeyPath, followUser]);
@@ -2567,7 +2724,6 @@ const NativeMobileHomeMap: React.FC<WazeHomeMapProps> = ({
     );
   }
 
-  const selectedStop = stops.find((s) => s.id === selectedStopId) || null;
   const journeyIsTrain = (journeyTransportType || '').toLowerCase().includes('train');
 
   return (
@@ -2577,7 +2733,7 @@ const NativeMobileHomeMap: React.FC<WazeHomeMapProps> = ({
         style={styles.mapCanvas}
         provider={PROVIDER_GOOGLE}
         initialRegion={initialRegion}
-        showsUserLocation={!!userLocation}
+        showsUserLocation={false}
         showsMyLocationButton={false}
         showsCompass={false}
         toolbarEnabled={false}
@@ -2619,12 +2775,9 @@ const NativeMobileHomeMap: React.FC<WazeHomeMapProps> = ({
           );
         })}
 
-        {userLocation && selectedStop && (
+        {selectedStopRoute.length > 1 && selectedStop && (
           <Polyline
-            coordinates={[
-              { latitude: userLocation.lat, longitude: userLocation.lng },
-              { latitude: selectedStop.latitude, longitude: selectedStop.longitude },
-            ]}
+            coordinates={selectedStopRoute}
             strokeColor={selectedStop.isWithinPerimeter ? READY_GREEN : UTHUTHO_TEAL}
             strokeWidth={3.5}
             lineDashPattern={[8, 8]}
@@ -2754,6 +2907,17 @@ const NativeMobileHomeMap: React.FC<WazeHomeMapProps> = ({
                     height: Math.max(3, markerSize * 0.24),
                     borderRadius: markerSize,
                     backgroundColor: '#ffffff',
+                  }}
+                />
+                <View
+                  style={{
+                    position: 'absolute',
+                    width: 7,
+                    height: 7,
+                    borderRadius: 4,
+                    backgroundColor: HIGHWAY_ORANGE,
+                    borderWidth: 1,
+                    borderColor: '#ffffff',
                   }}
                 />
               </View>

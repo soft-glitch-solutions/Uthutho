@@ -6,7 +6,6 @@ import {
   TouchableOpacity,
   StyleSheet,
   ScrollView,
-  Alert,
   Platform,
   Dimensions,
   Image,
@@ -16,6 +15,8 @@ import { router } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { Eye, EyeOff, Mail, Lock, ArrowLeft, Check, ArrowRight } from 'lucide-react-native';
 import * as WebBrowser from 'expo-web-browser';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 WebBrowser.maybeCompleteAuthSession();
 

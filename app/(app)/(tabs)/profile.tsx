@@ -15,6 +15,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { supabase } from '@/lib/supabase';
 import * as WebBrowser from 'expo-web-browser';
 import * as Linking from 'expo-linking';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   Menu,
   User,
@@ -57,6 +58,26 @@ import { UserPost, LinkedAccount } from '@/types/profile';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const isDesktop = SCREEN_WIDTH >= 1024;
+const getUserPostsCacheKey = (userId: string) => `profile-posts:${userId}`;
+
+function isCachedUserPosts(value: unknown): value is UserPost[] {
+  return (
+    Array.isArray(value) &&
+    value.every((item: unknown) => {
+      if (typeof item !== 'object' || item === null) return false;
+      const post = item as Record<string, unknown>;
+      return (
+        typeof post.id === 'string' &&
+        typeof post.content === 'string' &&
+        typeof post.created_at === 'string' &&
+        (post.type === 'hub' || post.type === 'stop') &&
+        typeof post.location_name === 'string' &&
+        typeof post.likes_count === 'number' &&
+        typeof post.comments_count === 'number'
+      );
+    })
+  );
+}
 
 
 
@@ -77,10 +98,12 @@ export default function ProfileScreen() {
 
   const [selectedTab, setSelectedTab] = useState('posts');
   const [userPosts, setUserPosts] = useState<UserPost[]>([]);
-  const [postsLoading, setPostsLoading] = useState(true);
+  const [postsLoading, setPostsLoading] = useState(false);
   const [linkedAccounts, setLinkedAccounts] = useState<LinkedAccount[]>([]);
   const [accountsLoading, setAccountsLoading] = useState(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const postsLoadRequestRef = useRef(0);
+  const postsOwnerIdRef = useRef<string | null>(null);
 
   // Delete modal state
   const [deleteModalVisible, setDeleteModalVisible] = useState(false);
@@ -145,69 +168,78 @@ export default function ProfileScreen() {
   };
 
   const loadUserPosts = async () => {
+    const userId = profile?.id;
+    if (!userId) return;
+
+    const requestId = ++postsLoadRequestRef.current;
+    const cacheKey = getUserPostsCacheKey(userId);
+    const hasCurrentUserPosts = postsOwnerIdRef.current === userId && userPosts.length > 0;
+    if (postsOwnerIdRef.current !== userId) {
+      setUserPosts([]);
+    }
+    setPostsLoading(false);
+
     try {
-      setPostsLoading(true);
-      console.log('🔄 Loading posts for user:', profile.id);
-
-      // First, get the user's profile data
-      const { data: userProfile, error: profileError } = await supabase
-        .from('profiles')
-        .select('first_name, last_name, avatar_url, selected_title')
-        .eq('id', profile.id)
-        .single();
-
-      if (profileError) {
-        console.error('❌ Profile fetch error:', profileError);
-        throw profileError;
+      try {
+        const cachedPosts = await AsyncStorage.getItem(cacheKey);
+        if (requestId !== postsLoadRequestRef.current) return;
+        if (cachedPosts) {
+          const parsedPosts: unknown = JSON.parse(cachedPosts);
+          if (isCachedUserPosts(parsedPosts)) {
+            postsOwnerIdRef.current = userId;
+            setUserPosts(parsedPosts);
+            setPostsLoading(false);
+          }
+        }
+      } catch (cacheError) {
+        console.warn('Could not read cached profile posts:', cacheError);
+      }
+      if (!hasCurrentUserPosts && postsOwnerIdRef.current !== userId) {
+        setPostsLoading(true);
       }
 
-      console.log('✅ User profile data:', userProfile);
+      const [profileResult, hubPostsResult, stopPostsResult] = await Promise.all([
+        supabase
+          .from('profiles')
+          .select('first_name, last_name, avatar_url, selected_title')
+          .eq('id', userId)
+          .single(),
+        supabase
+          .from('hub_posts')
+          .select(`
+            id,
+            content,
+            created_at,
+            user_id,
+            hubs (name),
+            post_reactions (reaction_type),
+            post_comments (id)
+          `)
+          .eq('user_id', userId)
+          .order('created_at', { ascending: false }),
+        supabase
+          .from('stop_posts')
+          .select(`
+            id,
+            content,
+            created_at,
+            user_id,
+            stops (name),
+            post_reactions (reaction_type),
+            post_comments (id)
+          `)
+          .eq('user_id', userId)
+          .order('created_at', { ascending: false }),
+      ]);
 
-      // Load hub posts
-      const { data: hubPosts, error: hubError } = await supabase
-        .from('hub_posts')
-        .select(`
-          id, 
-          content, 
-          created_at,
-          user_id,
-          hubs (name),
-          post_reactions (reaction_type),
-          post_comments (id)
-        `)
-        .eq('user_id', profile.id)
-        .order('created_at', { ascending: false });
+      if (requestId !== postsLoadRequestRef.current) return;
+      if (profileResult.error) throw profileResult.error;
+      if (hubPostsResult.error) throw hubPostsResult.error;
+      if (stopPostsResult.error) throw stopPostsResult.error;
 
-      if (hubError) {
-        console.error('❌ Hub posts fetch error:', hubError);
-        throw hubError;
-      }
-
-      console.log('✅ Hub posts:', hubPosts);
-
-      // Load stop posts
-      const { data: stopPosts, error: stopError } = await supabase
-        .from('stop_posts')
-        .select(`
-          id, 
-          content, 
-          created_at,
-          user_id,
-          stops (name),
-          post_reactions (reaction_type),
-          post_comments (id)
-        `)
-        .eq('user_id', profile.id)
-        .order('created_at', { ascending: false });
-
-      if (stopError) {
-        console.error('❌ Stop posts fetch error:', stopError);
-        throw stopError;
-      }
-
-      console.log('✅ Stop posts:', stopPosts);
-
-      // Combine and format posts with the profile data
+      const userProfile = profileResult.data;
+      const hubPosts = hubPostsResult.data;
+      const stopPosts = stopPostsResult.data;
       const combinedPosts = [
         ...(hubPosts || []).map(post => ({
           id: post.id,
@@ -215,7 +247,7 @@ export default function ProfileScreen() {
           created_at: post.created_at,
           user_id: post.user_id,
           type: 'hub' as const,
-          location_name: post.hubs?.name || 'Unknown Hub',
+          location_name: post.hubs?.[0]?.name || 'Unknown Hub',
           likes_count: post.post_reactions?.filter(r => r.reaction_type === 'fire').length || 0,
           comments_count: post.post_comments?.length || 0,
           user_first_name: userProfile?.first_name,
@@ -231,7 +263,7 @@ export default function ProfileScreen() {
           created_at: post.created_at,
           user_id: post.user_id,
           type: 'stop' as const,
-          location_name: post.stops?.name || 'Unknown Stop',
+          location_name: post.stops?.[0]?.name || 'Unknown Stop',
           likes_count: post.post_reactions?.filter(r => r.reaction_type === 'fire').length || 0,
           comments_count: post.post_comments?.length || 0,
           user_first_name: userProfile?.first_name,
@@ -243,13 +275,17 @@ export default function ProfileScreen() {
         }))
       ].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
-      console.log('📊 Final combined posts:', combinedPosts);
       setUserPosts(combinedPosts);
-
+      postsOwnerIdRef.current = userId;
+      try {
+        await AsyncStorage.setItem(cacheKey, JSON.stringify(combinedPosts));
+      } catch (cacheError) {
+        console.warn('Could not cache profile posts:', cacheError);
+      }
     } catch (error) {
-      console.error('❌ Error loading user posts:', error);
+      console.error('Error loading user posts:', error);
     } finally {
-      setPostsLoading(false);
+      if (requestId === postsLoadRequestRef.current) setPostsLoading(false);
     }
   };
 
@@ -617,7 +653,18 @@ export default function ProfileScreen() {
         throw error;
       }
 
-      setUserPosts(userPosts.filter(post => post.id !== postToDelete.id));
+      const updatedPosts = userPosts.filter(post => post.id !== postToDelete.id);
+      setUserPosts(updatedPosts);
+      if (profile?.id) {
+        try {
+          await AsyncStorage.setItem(
+            getUserPostsCacheKey(profile.id),
+            JSON.stringify(updatedPosts)
+          );
+        } catch (cacheError) {
+          console.warn('Post deleted, but the profile cache could not be updated:', cacheError);
+        }
+      }
       console.log('Post deleted successfully');
     } catch (error) {
       console.error('Error deleting post:', error);

@@ -1,8 +1,10 @@
 import { useState } from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View, Alert } from 'react-native';
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { supabase } from '@/lib/supabase';
 import { Lock, Key, Shield, Eye, MapPin, Bell, Smartphone } from 'lucide-react-native';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 export default function SecurityScreen() {
   const router = useRouter();

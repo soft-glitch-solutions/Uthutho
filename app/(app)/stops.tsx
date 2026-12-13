@@ -9,7 +9,6 @@ import {
   RefreshControl,
   TextInput,
   Image,
-  Alert,
 } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { PlusCircle, Heart, Search, X, CircleAlert as AlertCircle } from 'lucide-react-native';
@@ -17,6 +16,8 @@ import { supabase } from '../../lib/supabase';
 import { useRouter } from 'expo-router';
 import * as Location from 'expo-location';
 import StopBlock from '../../components/stop/StopBlock';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 const TRANSPORT_TYPES = ['Bus 🚌', 'Train 🚂', 'Taxi 🚕'];
 const WAITING_COLORS = {

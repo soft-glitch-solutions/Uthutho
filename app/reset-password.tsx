@@ -1,9 +1,11 @@
 // app/reset-password.tsx
 import { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, Alert, StyleSheet } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { supabase } from '@/lib/supabase';
 import { Eye, EyeOff } from 'lucide-react-native';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 export default function ResetPassword() {
   const router = useRouter();

@@ -10,6 +10,7 @@ import { useRouter } from 'expo-router';
 import { Bus, Car, ChevronRight, Gamepad2, MapPinned, Users } from 'lucide-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme } from '@/context/ThemeContext';
+import FeedAdBanner from '@/components/ads/FeedAdBanner';
 
 const services = [
   {
@@ -89,6 +90,8 @@ export default function ServicesScreen() {
           <Text style={[styles.gameLinkText, { color: colors.text }]}>Play the Routes Game</Text>
           <Gamepad2 color={colors.mutedText} size={19} />
         </Pressable>
+
+        <FeedAdBanner size="small" containerStyle={styles.adBanner} />
       </ScrollView>
     </SafeAreaView>
   );
@@ -165,5 +168,9 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 14,
     fontWeight: '700',
+  },
+  adBanner: {
+    marginHorizontal: 0,
+    marginTop: 24,
   },
 });

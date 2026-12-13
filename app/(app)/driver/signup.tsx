@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { View, Text, StyleSheet, TextInput, TouchableOpacity, ScrollView, Alert } from 'react-native';
+import { View, Text, StyleSheet, TextInput, TouchableOpacity, ScrollView } from 'react-native';
 import { useRouter, Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { Car, FileText, CreditCard, Shield, ArrowLeft, CheckCircle } from 'lucide-react-native';
 import { supabase } from '@/lib/supabase';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 export default function DriverOnboardingScreen() {
   const router = useRouter();

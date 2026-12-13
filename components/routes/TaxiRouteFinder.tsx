@@ -7,13 +7,14 @@ import {
     TouchableOpacity,
     ScrollView,
     ActivityIndicator,
-    Alert,
 } from 'react-native';
 import { Bus, MapPin, Navigation, Clock, DollarSign, ChevronRight, Info } from 'lucide-react-native';
 import { useTheme } from '@/context/ThemeContext';
 import { taxiRoutesData, findRoutesBetween, getUniqueLocations, TaxiRoute } from '@/data/taxiRoutes';
 import { geocodeLocation, getRouteGeometry } from '@/services/routeGeometry';
 import { RouteMap } from '@/components/routes/RouteMap';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 interface RouteWithGeometry extends TaxiRoute {
     originCoords?: { latitude: number; longitude: number };

@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, FlatList, StyleSheet, Alert, TextInput, Button, Image } from 'react-native';
+import { View, Text, FlatList, StyleSheet, TextInput, Button, Image } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { useTheme } from '@/context/ThemeContext';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 const PostDetails = () => {
   const { postId } = useLocalSearchParams();

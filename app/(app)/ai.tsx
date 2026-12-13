@@ -1,11 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Location from 'expo-location';
 import { MessageSquare, Zap, MapPin, Clock, CloudRain, Sun, Navigation, Users, Bot } from 'lucide-react-native';
 import { getNearbyHubs, getNearbyRoutes, getNearbyStops, Hub, Route, Stop } from '@/services/locationService';
 import { getWeatherData, getWeatherAdvice, WeatherData } from '@/services/weatherService';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 interface Message {
   id: string;

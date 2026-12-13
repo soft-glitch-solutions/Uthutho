@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Dimensions,
   Image,
   Linking,
@@ -16,7 +15,13 @@ import {
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
-import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
+import {
+  useFocusEffect,
+  useLocalSearchParams,
+  useNavigation,
+  useRouter,
+} from 'expo-router';
+import { useIsFocused } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ChevronRight,
@@ -40,7 +45,10 @@ import SimpleDebugPanel from '@/components/debug/SimpleDebugPanel';
 import RateTripModal from '@/components/home/RateTripModal';
 import SearchOverlay from '@/components/home/SearchOverlay';
 import StopRoutesSheet from '@/components/home/StopRoutesSheet';
-import HomeMapControls, { HomeMapLayerToggles } from '@/components/home/HomeMapControls';
+import HomeMapControls, {
+  HomeMapLayerToggles,
+  HomeMapQuickDestinations,
+} from '@/components/home/HomeMapControls';
 import WazeHomeMap, { HomeMapHub, HomeMapStop, MapViewport } from '@/components/home/WazeHomeMap';
 import { useJourneyContext } from '@/context/JourneyContext';
 import { useJourneyData } from '@/components/journey/hooks/useJourneyData';
@@ -59,10 +67,94 @@ import {
 import { findTransitRouteOptions, TransitRouteSearchResult } from '@/services/routePlanningService';
 import { calculateDistance } from '@/utils/distance';
 import { STOP_PERIMETER_KM, STOP_PERIMETER_METERS } from '@/utils/mapConfig';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const isDesktop = SCREEN_WIDTH >= 1024;
 const READY_GREEN = '#10b981';
+const HOME_MAP_CACHE_KEY = '@uthutho/home-map-cache-v1';
+const HOME_MAP_CACHE_TTL_MS = 60 * 60 * 1000;
+const MAX_CACHED_HOME_STOPS = 300;
+const MAX_CACHED_HOME_HUBS = 100;
+const MAX_CACHED_MAP_BOUNDS = 12;
+
+interface HomeMapCacheSnapshot {
+  version: 1;
+  savedAt: number;
+  stops: any[];
+  hubs: HomeMapHub[];
+  coveredBounds: GeoBounds[];
+}
+
+interface SavedMapDestination {
+  label: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+}
+
+function parseSavedMapDestination(value: unknown): SavedMapDestination | null {
+  if (typeof value !== 'string') return null;
+
+  try {
+    const parsed = JSON.parse(value);
+    const latitude = Number(parsed?.latitude);
+    const longitude = Number(parsed?.longitude);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+
+    return {
+      label: String(parsed.label || parsed.address || 'Saved location'),
+      address: String(parsed.fullAddress || parsed.address || parsed.label || ''),
+      latitude,
+      longitude,
+    };
+  } catch (error) {
+    console.warn('Could not read a saved map destination:', error);
+    return null;
+  }
+}
+
+function isValidGeoBounds(bounds: GeoBounds): boolean {
+  return (
+    Number.isFinite(bounds.north) &&
+    Number.isFinite(bounds.south) &&
+    Number.isFinite(bounds.east) &&
+    Number.isFinite(bounds.west) &&
+    bounds.north > bounds.south &&
+    bounds.east > bounds.west
+  );
+}
+
+function boundsContain(outer: GeoBounds, inner: GeoBounds): boolean {
+  return (
+    outer.north >= inner.north &&
+    outer.south <= inner.south &&
+    outer.east >= inner.east &&
+    outer.west <= inner.west
+  );
+}
+
+function padGeoBounds(bounds: GeoBounds): GeoBounds {
+  const latPadding = Math.max(0.015, (bounds.north - bounds.south) * 0.2);
+  const lngPadding = Math.max(0.015, (bounds.east - bounds.west) * 0.2);
+  return {
+    north: Math.min(90, bounds.north + latPadding),
+    south: Math.max(-90, bounds.south - latPadding),
+    east: Math.min(180, bounds.east + lngPadding),
+    west: Math.max(-180, bounds.west - lngPadding),
+  };
+}
+
+function getNearbyGeoBounds(latitude: number, longitude: number): GeoBounds {
+  const radius = 0.02;
+  return {
+    north: Math.min(90, latitude + radius),
+    south: Math.max(-90, latitude - radius),
+    east: Math.min(180, longitude + radius),
+    west: Math.max(-180, longitude - radius),
+  };
+}
 
 interface LocationCoords {
   lat: number;
@@ -121,6 +213,7 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const navigation = useNavigation<any>();
+  const isFocused = useIsFocused();
   const params = useLocalSearchParams();
   const { colors, isDark } = useTheme();
   const { setShowTutorial } = useTutorial();
@@ -151,6 +244,8 @@ export default function HomeScreen() {
   );
 
   const [userLocation, setUserLocation] = useState<LocationCoords | null>(null);
+  const userLocationRef = useRef<LocationCoords | null>(null);
+  userLocationRef.current = userLocation;
   const [journeyDistanceKm, setJourneyDistanceKm] = useState(0);
   const [journeyMovementMode, setJourneyMovementMode] = useState<'walking' | 'vehicle' | 'stationary'>('stationary');
   const [isJourneyActionLoading, setIsJourneyActionLoading] = useState(false);
@@ -168,6 +263,10 @@ export default function HomeScreen() {
   const [isLocating, setIsLocating] = useState(true);
 
   const [userProfile, setUserProfile] = useState<any>(null);
+  const [savedDestinations, setSavedDestinations] = useState<{
+    home: SavedMapDestination | null;
+    work: SavedMapDestination | null;
+  }>({ home: null, work: null });
   const [searchedLocation, setSearchedLocation] = useState<{ latitude: number; longitude: number; name: string; fullAddress: string } | null>(null);
   const [transitSearchResult, setTransitSearchResult] = useState<TransitRouteSearchResult | null>(null);
   const [selectedTransitRouteId, setSelectedTransitRouteId] = useState<string | null>(null);
@@ -179,12 +278,16 @@ export default function HomeScreen() {
   const [hubRoutesLoading, setHubRoutesLoading] = useState(false);
   const [rawStops, setRawStops] = useState<any[]>([]);
   const [rawHubs, setRawHubs] = useState<HomeMapHub[]>([]);
+  const [mapCacheHydrated, setMapCacheHydrated] = useState(false);
   const [waitingCounts, setWaitingCounts] = useState<Record<string, number>>({});
   const [isStopsLoading, setIsStopsLoading] = useState(true);
   const [viewport, setViewport] = useState<MapViewport | null>(null);
   const viewportRef = useRef<MapViewport | null>(null);
   const stopsCacheRef = useRef<Map<string, any>>(new Map());
   const hubsCacheRef = useRef<Map<string, HomeMapHub>>(new Map());
+  const coveredMapBoundsRef = useRef<GeoBounds[]>([]);
+  const mapCacheWriteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const waitingRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const viewportFetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previousJourneyLocationRef = useRef<LocationCoords | null>(null);
   const refreshJourneyRef = useRef(refreshActiveJourney);
@@ -194,8 +297,10 @@ export default function HomeScreen() {
   const [selectedAmenityId, setSelectedAmenityId] = useState<string | null>(null);
   const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(null);
   const [isCardDismissed, setIsCardDismissed] = useState(true);
-  const [showAllPerimeters, setShowAllPerimeters] = useState(true);
+  const [showAllPerimeters, setShowAllPerimeters] = useState(false);
   const [showTraffic, setShowTraffic] = useState(false);
+  const [showStopsOnMap, setShowStopsOnMap] = useState(false);
+  const [showHubsOnMap, setShowHubsOnMap] = useState(false);
   const [showRestrooms, setShowRestrooms] = useState(false);
   const [showWifi, setShowWifi] = useState(false);
   const [showIncidents, setShowIncidents] = useState(false);
@@ -229,17 +334,124 @@ export default function HomeScreen() {
 
       const { data, error } = await supabase
         .from('profiles')
-        .select('first_name, points, avatar_url')
+        .select('first_name, points, avatar_url, home, work')
         .eq('id', userId)
         .single();
 
       if (!error && data) {
         setUserProfile(data);
+        setSavedDestinations({
+          home: parseSavedMapDestination(data.home),
+          work: parseSavedMapDestination(data.work),
+        });
       }
     } catch (error) {
       console.error('Error loading user profile:', error);
     }
   }, [router]);
+
+  const persistHomeMapCache = useCallback(() => {
+    if (mapCacheWriteTimerRef.current) {
+      clearTimeout(mapCacheWriteTimerRef.current);
+    }
+
+    mapCacheWriteTimerRef.current = setTimeout(() => {
+      const snapshot: HomeMapCacheSnapshot = {
+        version: 1,
+        savedAt: Date.now(),
+        stops: Array.from(stopsCacheRef.current.values()),
+        hubs: Array.from(hubsCacheRef.current.values()),
+        coveredBounds: coveredMapBoundsRef.current,
+      };
+      void AsyncStorage.setItem(HOME_MAP_CACHE_KEY, JSON.stringify(snapshot)).catch((error) => {
+        console.error('Could not save the home map cache:', error);
+      });
+    }, 250);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    const hydrateMapCache = async () => {
+      try {
+        const serialized = await AsyncStorage.getItem(HOME_MAP_CACHE_KEY);
+        if (serialized) {
+          const snapshot = JSON.parse(serialized) as Partial<HomeMapCacheSnapshot>;
+          if (snapshot.version === 1 && Array.isArray(snapshot.stops) && Array.isArray(snapshot.hubs)) {
+            const stops = snapshot.stops
+              .filter((stop) =>
+                stop?.id &&
+                Number.isFinite(Number(stop.latitude)) &&
+                Number.isFinite(Number(stop.longitude))
+              )
+              .slice(-MAX_CACHED_HOME_STOPS);
+            const hubs = snapshot.hubs
+              .filter((hub) =>
+                hub?.id &&
+                Number.isFinite(Number(hub.latitude)) &&
+                Number.isFinite(Number(hub.longitude))
+              )
+              .slice(-MAX_CACHED_HOME_HUBS)
+              .map((hub) => ({
+                id: String(hub.id),
+                name: String(hub.name || 'Transport hub'),
+                latitude: Number(hub.latitude),
+                longitude: Number(hub.longitude),
+              }));
+
+            const mergedStops = new Map(stops.map((stop) => [String(stop.id), stop]));
+            stopsCacheRef.current.forEach((stop, id) => mergedStops.set(id, stop));
+            while (mergedStops.size > MAX_CACHED_HOME_STOPS) {
+              const oldestId = mergedStops.keys().next().value;
+              if (oldestId === undefined) break;
+              mergedStops.delete(oldestId);
+            }
+            stopsCacheRef.current = mergedStops;
+
+            const mergedHubs = new Map(hubs.map((hub) => [hub.id, hub]));
+            hubsCacheRef.current.forEach((hub, id) => mergedHubs.set(id, hub));
+            while (mergedHubs.size > MAX_CACHED_HOME_HUBS) {
+              const oldestId = mergedHubs.keys().next().value;
+              if (oldestId === undefined) break;
+              mergedHubs.delete(oldestId);
+            }
+            hubsCacheRef.current = mergedHubs;
+
+            const isFresh =
+              Number.isFinite(Number(snapshot.savedAt)) &&
+              Date.now() - Number(snapshot.savedAt) < HOME_MAP_CACHE_TTL_MS;
+            const savedCoverage =
+              isFresh && Array.isArray(snapshot.coveredBounds)
+                ? snapshot.coveredBounds
+                    .filter(isValidGeoBounds)
+                    .slice(0, MAX_CACHED_MAP_BOUNDS)
+                : [];
+            coveredMapBoundsRef.current = [
+              ...coveredMapBoundsRef.current,
+              ...savedCoverage,
+            ].slice(0, MAX_CACHED_MAP_BOUNDS);
+
+            if (active) {
+              setRawStops(Array.from(mergedStops.values()));
+              setRawHubs(Array.from(mergedHubs.values()));
+              if (mergedStops.size > 0 || mergedHubs.size > 0) {
+                setIsStopsLoading(false);
+              }
+            }
+          }
+        }
+      } catch (error) {
+        console.error('Could not restore the home map cache:', error);
+      } finally {
+        if (active) setMapCacheHydrated(true);
+      }
+    };
+
+    void hydrateMapCache();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const mergeStopsIntoCache = useCallback((rows: any[]) => {
     if (!rows || rows.length === 0) return;
@@ -249,61 +461,94 @@ export default function HomeScreen() {
         cache.set(row.id, row);
       }
     });
+    while (cache.size > MAX_CACHED_HOME_STOPS) {
+      const oldestId = cache.keys().next().value;
+      if (oldestId === undefined) break;
+      cache.delete(oldestId);
+    }
     setRawStops(Array.from(cache.values()));
-  }, []);
+    persistHomeMapCache();
+  }, [persistHomeMapCache]);
 
   // Fetch stops within a bounding box (used both initially and as user zooms out / pans)
   const fetchStopsInBounds = useCallback(
-    async (bounds?: { north: number; south: number; east: number; west: number }) => {
-      setIsStopsLoading(true);
+    async (bounds?: GeoBounds) => {
+      const currentUserLocation = userLocationRef.current;
+      const requestedBounds =
+        bounds ??
+        (currentUserLocation
+          ? viewportRef.current ?? getNearbyGeoBounds(currentUserLocation.lat, currentUserLocation.lng)
+          : undefined);
+      if (!requestedBounds) {
+        setIsStopsLoading(false);
+        return false;
+      }
+      if (coveredMapBoundsRef.current.some((covered) => boundsContain(covered, requestedBounds))) {
+        return false;
+      }
+
+      const queryBounds = padGeoBounds(requestedBounds);
+      const hasCachedMapData =
+        Array.from(stopsCacheRef.current.values()).some((stop) => {
+          const latitude = Number(stop.latitude);
+          const longitude = Number(stop.longitude);
+          return (
+            latitude >= queryBounds.south &&
+            latitude <= queryBounds.north &&
+            longitude >= queryBounds.west &&
+            longitude <= queryBounds.east
+          );
+        }) ||
+        Array.from(hubsCacheRef.current.values()).some(
+          (hub) =>
+            hub.latitude >= queryBounds.south &&
+            hub.latitude <= queryBounds.north &&
+            hub.longitude >= queryBounds.west &&
+            hub.longitude <= queryBounds.east
+        );
+      if (!hasCachedMapData) setIsStopsLoading(true);
       try {
         let stopsQuery = supabase
           .from('stops')
           .select('id, name, latitude, longitude, image_url, routes(name)');
 
-        if (bounds) {
-          const latPad = Math.max(0.015, (bounds.north - bounds.south) * 0.2);
-          const lngPad = Math.max(0.015, (bounds.east - bounds.west) * 0.2);
-          stopsQuery = stopsQuery
-            .gte('latitude', bounds.south - latPad)
-            .lte('latitude', bounds.north + latPad)
-            .gte('longitude', bounds.west - lngPad)
-            .lte('longitude', bounds.east + lngPad)
-            .limit(180);
-        } else {
-          stopsQuery = stopsQuery.limit(200);
-        }
+        stopsQuery = stopsQuery
+          .gte('latitude', queryBounds.south)
+          .lte('latitude', queryBounds.north)
+          .gte('longitude', queryBounds.west)
+          .lte('longitude', queryBounds.east)
+          .limit(180);
 
         let hubsQuery = supabase
           .from('hubs')
-          .select('id, name, latitude, longitude');
-        if (bounds) {
-          const latPad = Math.max(0.015, (bounds.north - bounds.south) * 0.2);
-          const lngPad = Math.max(0.015, (bounds.east - bounds.west) * 0.2);
-          hubsQuery = hubsQuery
-            .gte('latitude', bounds.south - latPad)
-            .lte('latitude', bounds.north + latPad)
-            .gte('longitude', bounds.west - lngPad)
-            .lte('longitude', bounds.east + lngPad)
-            .limit(100);
-        } else {
-          hubsQuery = hubsQuery.limit(100);
+          .select('id, name, latitude, longitude')
+          .gte('latitude', queryBounds.south)
+          .lte('latitude', queryBounds.north)
+          .gte('longitude', queryBounds.west)
+          .lte('longitude', queryBounds.east)
+          .limit(100);
+
+        const [stopsRes, hubsRes] = await Promise.allSettled([stopsQuery, hubsQuery]);
+        const stopsSucceeded = stopsRes.status === 'fulfilled' && !stopsRes.value.error;
+        const hubsSucceeded = hubsRes.status === 'fulfilled' && !hubsRes.value.error;
+
+        if (stopsRes.status === 'rejected') {
+          console.error('Could not load map stops:', stopsRes.reason);
+        } else if (stopsRes.value.error) {
+          console.error('Could not load map stops:', stopsRes.value.error);
         }
 
-        const [stopsRes, hubsRes, waitingRes] = await Promise.allSettled([
-          stopsQuery,
-          hubsQuery,
-          supabase
-            .from('stop_waiting')
-            .select('stop_id')
-            .gt('expires_at', new Date().toISOString()),
-        ]);
+        if (hubsRes.status === 'rejected') {
+          console.error('Could not load map hubs:', hubsRes.reason);
+        } else if (hubsRes.value.error) {
+          console.error('Could not load map hubs:', hubsRes.value.error);
+        }
 
-        if (stopsRes.status === 'fulfilled' && stopsRes.value.data) {
+        if (stopsRes.status === 'fulfilled' && stopsSucceeded && stopsRes.value.data) {
           mergeStopsIntoCache(stopsRes.value.data);
         }
 
-        if (hubsRes.status === 'fulfilled' && hubsRes.value.data) {
+        if (hubsRes.status === 'fulfilled' && hubsSucceeded && hubsRes.value.data) {
           hubsRes.value.data.forEach((hub: any) => {
             if (hub?.id && Number.isFinite(Number(hub.latitude)) && Number.isFinite(Number(hub.longitude))) {
               hubsCacheRef.current.set(hub.id, {
@@ -314,59 +559,121 @@ export default function HomeScreen() {
               });
             }
           });
+          while (hubsCacheRef.current.size > MAX_CACHED_HOME_HUBS) {
+            const oldestId = hubsCacheRef.current.keys().next().value;
+            if (oldestId === undefined) break;
+            hubsCacheRef.current.delete(oldestId);
+          }
           setRawHubs(Array.from(hubsCacheRef.current.values()));
+          persistHomeMapCache();
         }
 
-        if (waitingRes.status === 'fulfilled' && waitingRes.value.data) {
-          const counts: Record<string, number> = {};
-          waitingRes.value.data.forEach((row: any) => {
-            if (row.stop_id) {
-              counts[row.stop_id] = (counts[row.stop_id] || 0) + 1;
-            }
-          });
-          setWaitingCounts(counts);
+        if (
+          stopsSucceeded &&
+          hubsSucceeded &&
+          !coveredMapBoundsRef.current.some((covered) => boundsContain(covered, queryBounds))
+        ) {
+          coveredMapBoundsRef.current = [queryBounds, ...coveredMapBoundsRef.current]
+            .slice(0, MAX_CACHED_MAP_BOUNDS);
+          persistHomeMapCache();
         }
+        return stopsSucceeded && hubsSucceeded;
       } catch (error) {
-        console.error('Error fetching stops/waiting data:', error);
+        console.error('Error fetching map stops and hubs:', error);
+        return false;
       } finally {
-        setIsStopsLoading(false);
+        if (!hasCachedMapData) setIsStopsLoading(false);
       }
     },
-    [mergeStopsIntoCache]
+    [mergeStopsIntoCache, persistHomeMapCache]
   );
 
-  const fetchStopsAndWaiting = useCallback(() => {
-    return fetchStopsInBounds(viewportRef.current ?? undefined);
-  }, [fetchStopsInBounds]);
+  const fetchWaitingCounts = useCallback(async () => {
+    const stopIds = Array.from(stopsCacheRef.current.keys());
+    if (!stopIds.length) {
+      setWaitingCounts({});
+      return;
+    }
+
+    try {
+      const { data, error } = await supabase
+        .from('stop_waiting')
+        .select('stop_id')
+        .in('stop_id', stopIds)
+        .gt('expires_at', new Date().toISOString());
+      if (error) throw error;
+
+      const counts: Record<string, number> = {};
+      data?.forEach((row: any) => {
+        if (row.stop_id) counts[row.stop_id] = (counts[row.stop_id] || 0) + 1;
+      });
+      setWaitingCounts(counts);
+    } catch (error) {
+      console.error('Error fetching stop waiting counts:', error);
+    }
+  }, []);
+
+  const fetchStopsAndWaiting = useCallback(async (
+    bounds?: GeoBounds,
+    forceWaitingRefresh = false
+  ) => {
+    const fetchedStops = await fetchStopsInBounds(bounds ?? viewportRef.current ?? undefined);
+    if (fetchedStops || forceWaitingRefresh) await fetchWaitingCounts();
+  }, [fetchStopsInBounds, fetchWaitingCounts]);
+
+  const scheduleWaitingCountRefresh = useCallback(() => {
+    if (waitingRefreshTimerRef.current) return;
+    waitingRefreshTimerRef.current = setTimeout(() => {
+      waitingRefreshTimerRef.current = null;
+      void fetchWaitingCounts();
+    }, 500);
+  }, [fetchWaitingCounts]);
 
   const fetchMapLayersInBounds = useCallback(async (bounds: GeoBounds) => {
+    const loadAmenities = showRestrooms || showWifi;
+    const loadIncidents = showIncidents;
+    if (!loadAmenities && !loadIncidents) return;
+
     setIsLayersLoading(true);
     try {
       const [osmRes, communityRes] = await Promise.allSettled([
-        fetchOsmViewportData(bounds),
-        fetchCommunityRoadIncidents(bounds),
+        loadAmenities
+          ? fetchOsmViewportData(bounds)
+          : Promise.resolve({ amenities: [], incidents: [] }),
+        loadIncidents ? fetchCommunityRoadIncidents(bounds) : Promise.resolve([]),
       ]);
       if (osmRes.status === 'fulfilled') {
         setOsmAmenities(osmRes.value.amenities);
         setOsmIncidents(osmRes.value.incidents);
+      } else {
+        console.error('Could not load map amenities:', osmRes.reason);
       }
       if (communityRes.status === 'fulfilled') {
         setCommunityIncidents(communityRes.value);
+      } else {
+        console.error('Could not load map incidents:', communityRes.reason);
       }
     } finally {
       setIsLayersLoading(false);
     }
-  }, []);
+  }, [showIncidents, showRestrooms, showWifi]);
 
   // Request & watch live GPS location (uses browser Geolocation on web to avoid expo-location removeSubscription bug)
   const startLocationTracking = useCallback(async (): Promise<(() => void) | null> => {
     setIsLocating(true);
     setLocationError(null);
+    let nearbyStopsRequested = false;
+    const requestNearbyStops = (latitude: number, longitude: number) => {
+      if (nearbyStopsRequested) return;
+      nearbyStopsRequested = true;
+      void fetchStopsAndWaiting(getNearbyGeoBounds(latitude, longitude), true);
+    };
 
     if (Platform.OS === 'web') {
       if (typeof navigator === 'undefined' || !navigator.geolocation) {
         setLocationError('Geolocation is not supported in this browser.');
         setIsLocating(false);
+        setIsStopsLoading(false);
         return null;
       }
 
@@ -394,6 +701,7 @@ export default function HomeScreen() {
               accuracy: pos.coords.accuracy,
               timestamp: pos.timestamp,
             });
+            requestNearbyStops(pos.coords.latitude, pos.coords.longitude);
             setIsLocating(false);
             watchId = navigator.geolocation.watchPosition(
               (update) => {
@@ -418,6 +726,7 @@ export default function HomeScreen() {
           () => {
             setLocationError('Enable location access to see stops and journey perimeters around you.');
             setIsLocating(false);
+            setIsStopsLoading(false);
             if (!resolved) {
               resolved = true;
               resolve(null);
@@ -433,6 +742,7 @@ export default function HomeScreen() {
       if (status !== 'granted') {
         setLocationError('Enable location access to see stops and journey perimeters around you.');
         setIsLocating(false);
+        setIsStopsLoading(false);
         return null;
       }
 
@@ -447,6 +757,7 @@ export default function HomeScreen() {
         accuracy: current.coords.accuracy,
         timestamp: current.timestamp,
       });
+      requestNearbyStops(current.coords.latitude, current.coords.longitude);
       setIsLocating(false);
 
       const subscription = await Location.watchPositionAsync(
@@ -477,13 +788,15 @@ export default function HomeScreen() {
       console.error('Error tracking location:', error);
       setLocationError('Unable to detect your location right now.');
       setIsLocating(false);
+      setIsStopsLoading(false);
       return null;
     }
-  }, []);
+  }, [fetchStopsAndWaiting]);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
+    if (!mapCacheHydrated) return;
+
     fetchUserProfile();
-    fetchStopsAndWaiting();
 
     let stopTracking: (() => void) | null = null;
     let isMounted = true;
@@ -502,7 +815,7 @@ export default function HomeScreen() {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'stop_waiting' },
         () => {
-          fetchStopsAndWaiting();
+          scheduleWaitingCountRefresh();
         }
       )
       .subscribe();
@@ -510,9 +823,27 @@ export default function HomeScreen() {
     return () => {
       isMounted = false;
       stopTracking?.();
+      if (waitingRefreshTimerRef.current) {
+        clearTimeout(waitingRefreshTimerRef.current);
+        waitingRefreshTimerRef.current = null;
+      }
+      if (viewportFetchTimerRef.current) {
+        clearTimeout(viewportFetchTimerRef.current);
+        viewportFetchTimerRef.current = null;
+      }
+      if (osmFetchTimerRef.current) {
+        clearTimeout(osmFetchTimerRef.current);
+        osmFetchTimerRef.current = null;
+      }
       supabase.removeChannel(waitingChannel);
     };
-  }, [fetchUserProfile, fetchStopsAndWaiting, startLocationTracking]);
+  }, [
+    fetchUserProfile,
+    fetchStopsAndWaiting,
+    mapCacheHydrated,
+    scheduleWaitingCountRefresh,
+    startLocationTracking,
+  ]));
 
   useEffect(() => {
     setJourneyDistanceKm(0);
@@ -700,7 +1031,7 @@ export default function HomeScreen() {
         s.longitude >= viewport.west - lngMargin &&
         s.longitude <= viewport.east + lngMargin
     );
-    return inView.slice(0, 120);
+    return inView.slice(0, 60);
   }, [allEnrichedStops, viewport]);
 
   const journeyStopsForMap: HomeMapStop[] = useMemo(() => {
@@ -740,8 +1071,6 @@ export default function HomeScreen() {
       .map(({ latitude, longitude }) => ({ latitude, longitude })),
     [journeyStopsForMap]
   );
-  const displayedStops = activeJourney ? journeyStopsForMap : mapStops;
-
   const mapHubs: HomeMapHub[] = useMemo(() => {
     if (!viewport) return rawHubs.slice(0, 60);
     const latMargin = Math.max(0.01, (viewport.north - viewport.south) * 0.25);
@@ -751,9 +1080,15 @@ export default function HomeScreen() {
       hub.latitude <= viewport.north + latMargin &&
       hub.longitude >= viewport.west - lngMargin &&
       hub.longitude <= viewport.east + lngMargin
-    ).slice(0, 80);
+    ).slice(0, 40);
   }, [rawHubs, viewport]);
-  const displayedHubs = activeJourney ? [] : mapHubs;
+  const displayedHubs = activeJourney
+    ? []
+    : showHubsOnMap
+      ? mapHubs
+      : selectedHub
+        ? [selectedHub]
+        : [];
 
   const nearbyStops: HomeMapStop[] = useMemo(
     () => activeJourney ? journeyStopsForMap : allEnrichedStops.slice(0, 12),
@@ -829,12 +1164,12 @@ export default function HomeScreen() {
         ? []
         : osmAmenities.filter(
             (a) => (a.kind === 'restroom' && showRestrooms) || (a.kind === 'wifi' && showWifi)
-          ),
+          ).slice(0, 40),
     [activeJourney, osmAmenities, showRestrooms, showWifi]
   );
 
   const displayedIncidents = useMemo(
-    () => (showIncidents ? allIncidents : []),
+    () => (showIncidents ? allIncidents.slice(0, 30) : []),
     [allIncidents, showIncidents]
   );
 
@@ -861,6 +1196,27 @@ export default function HomeScreen() {
     [allEnrichedStops, journeyStopsForMap, selectedStopId]
   );
 
+  const displayedStops = useMemo(() => {
+    if (activeJourney) return journeyStopsForMap;
+
+    const visibleStops = showStopsOnMap
+      ? mapStops
+      : searchedLocation
+        ? stopsNearDestination
+        : [];
+    const stopsById = new Map(visibleStops.map((stop) => [stop.id, stop]));
+    if (selectedStop) stopsById.set(selectedStop.id, selectedStop);
+    return Array.from(stopsById.values()).slice(0, showStopsOnMap ? 60 : 8);
+  }, [
+    activeJourney,
+    journeyStopsForMap,
+    mapStops,
+    searchedLocation,
+    selectedStop,
+    showStopsOnMap,
+    stopsNearDestination,
+  ]);
+
   const stopsInsidePerimeterCount = useMemo(
     () => allEnrichedStops.filter((s) => s.isWithinPerimeter).length,
     [allEnrichedStops]
@@ -868,25 +1224,51 @@ export default function HomeScreen() {
 
   const handleViewportChange = useCallback(
     (nextViewport: MapViewport) => {
-      if (activeJourney?.id) return;
+      if (!isFocused || activeJourney?.id) return;
       viewportRef.current = nextViewport;
       setViewport(nextViewport);
       if (viewportFetchTimerRef.current) {
         clearTimeout(viewportFetchTimerRef.current);
+        viewportFetchTimerRef.current = null;
       }
-      viewportFetchTimerRef.current = setTimeout(() => {
-        fetchStopsInBounds(nextViewport);
-      }, 280);
+      if ((showStopsOnMap || showHubsOnMap) && (userLocation || searchedLocation)) {
+        viewportFetchTimerRef.current = setTimeout(() => {
+          void fetchStopsAndWaiting(nextViewport);
+        }, 280);
+      }
 
       if (osmFetchTimerRef.current) {
         clearTimeout(osmFetchTimerRef.current);
       }
-      osmFetchTimerRef.current = setTimeout(() => {
-        fetchMapLayersInBounds(nextViewport);
-      }, 650);
+      if (showRestrooms || showWifi || showIncidents) {
+        osmFetchTimerRef.current = setTimeout(() => {
+          void fetchMapLayersInBounds(nextViewport);
+        }, 650);
+      }
     },
-    [fetchStopsInBounds, fetchMapLayersInBounds, activeJourney?.id]
+    [
+      fetchStopsAndWaiting,
+      fetchMapLayersInBounds,
+      activeJourney?.id,
+      isFocused,
+      showIncidents,
+      showRestrooms,
+      showWifi,
+      showStopsOnMap,
+      showHubsOnMap,
+      userLocation,
+      searchedLocation,
+    ]
   );
+
+  useEffect(() => {
+    if ((!showStopsOnMap && !showHubsOnMap) || (!userLocation && !searchedLocation)) return;
+    if (viewportRef.current) {
+      void fetchStopsAndWaiting(viewportRef.current);
+    } else {
+      void fetchStopsAndWaiting();
+    }
+  }, [fetchStopsAndWaiting, searchedLocation, showHubsOnMap, showStopsOnMap, userLocation]);
 
   useEffect(() => {
     return () => {
@@ -940,8 +1322,10 @@ export default function HomeScreen() {
       setTransitSearchResult(null);
       setSelectedTransitRouteId(null);
       setTransitRoutesError(null);
-      fetchStopsInBounds(bounds);
-      fetchMapLayersInBounds(bounds);
+      void fetchStopsAndWaiting(bounds);
+      if (showRestrooms || showWifi || showIncidents) {
+        void fetchMapLayersInBounds(bounds);
+      }
       setSelectedStopId(address.stopId);
       setIsCardDismissed(false);
       setFocusStopNonce((n) => n + 1);
@@ -959,9 +1343,32 @@ export default function HomeScreen() {
     setTransitRoutesError(null);
     setSelectedStopId(null);
     setIsCardDismissed(true);
-    fetchStopsInBounds(bounds);
-    fetchMapLayersInBounds(bounds);
-  }, [fetchStopsInBounds, fetchMapLayersInBounds]);
+    void fetchStopsAndWaiting(bounds);
+    if (showRestrooms || showWifi || showIncidents) {
+      void fetchMapLayersInBounds(bounds);
+    }
+  }, [
+    fetchStopsAndWaiting,
+    fetchMapLayersInBounds,
+    showIncidents,
+    showRestrooms,
+    showWifi,
+  ]);
+
+  const handleSavedDestinationPress = useCallback((kind: 'home' | 'work') => {
+    const destination = savedDestinations[kind];
+    if (!destination) {
+      setIsSearchOverlayVisible(true);
+      return;
+    }
+
+    handleAddressSelected({
+      latitude: destination.latitude,
+      longitude: destination.longitude,
+      name: destination.label,
+      fullAddress: destination.address,
+    });
+  }, [handleAddressSelected, savedDestinations]);
 
   // Support navigating directly to Home focused on a searched Google Place or stop
   useEffect(() => {
@@ -985,18 +1392,34 @@ export default function HomeScreen() {
     });
   }, [params.searchLat, params.searchLng, params.searchName, params.searchAddress, params.searchStopId, handleAddressSelected]);
 
-  // Initial OSM amenities + community incidents load once GPS location is acquired
-  const hasFetchedInitialLayersRef = useRef(false);
   useEffect(() => {
-    if (!userLocation || hasFetchedInitialLayersRef.current) return;
-    hasFetchedInitialLayersRef.current = true;
-    fetchMapLayersInBounds({
-      north: userLocation.lat + 0.035,
-      south: userLocation.lat - 0.035,
-      east: userLocation.lng + 0.035,
-      west: userLocation.lng - 0.035,
-    });
-  }, [userLocation, fetchMapLayersInBounds]);
+    const layersEnabled = showRestrooms || showWifi || showIncidents;
+    if (!layersEnabled) {
+      if (osmFetchTimerRef.current) clearTimeout(osmFetchTimerRef.current);
+      setOsmAmenities([]);
+      setOsmIncidents([]);
+      setCommunityIncidents([]);
+      return;
+    }
+
+    const bounds = viewportRef.current ?? (
+      userLocation
+        ? {
+            north: userLocation.lat + 0.035,
+            south: userLocation.lat - 0.035,
+            east: userLocation.lng + 0.035,
+            west: userLocation.lng - 0.035,
+          }
+        : null
+    );
+    if (bounds) void fetchMapLayersInBounds(bounds);
+  }, [
+    fetchMapLayersInBounds,
+    showIncidents,
+    showRestrooms,
+    showWifi,
+    userLocation,
+  ]);
 
   const searchedLatitude = searchedLocation?.latitude;
   const searchedLongitude = searchedLocation?.longitude;
@@ -1211,16 +1634,22 @@ export default function HomeScreen() {
   };
 
   const handleRefreshAll = () => {
-    fetchStopsAndWaiting();
-    if (viewportRef.current) {
-      fetchMapLayersInBounds(viewportRef.current);
-    } else if (userLocation) {
-      fetchMapLayersInBounds({
-        north: userLocation.lat + 0.035,
-        south: userLocation.lat - 0.035,
-        east: userLocation.lng + 0.035,
-        west: userLocation.lng - 0.035,
-      });
+    if (showStopsOnMap || showHubsOnMap || searchedLocation) {
+      void fetchStopsAndWaiting(undefined, true);
+    } else {
+      void fetchWaitingCounts();
+    }
+    if (showRestrooms || showWifi || showIncidents) {
+      if (viewportRef.current) {
+        void fetchMapLayersInBounds(viewportRef.current);
+      } else if (userLocation) {
+        void fetchMapLayersInBounds({
+          north: userLocation.lat + 0.035,
+          south: userLocation.lat - 0.035,
+          east: userLocation.lng + 0.035,
+          west: userLocation.lng - 0.035,
+        });
+      }
     }
     refreshActiveJourney?.();
     if (!userLocation) {
@@ -1317,7 +1746,7 @@ export default function HomeScreen() {
                 style={[styles.searchPlaceholder, { color: colors.placeholder }]}
                 numberOfLines={1}
               >
-                {searchedLocation?.name || 'Where to? Search stops...'}
+                {searchedLocation?.name || 'Where to? Search places or stops...'}
               </Text>
             </Pressable>
 
@@ -1350,6 +1779,18 @@ export default function HomeScreen() {
               )}
             </Pressable>
           </View>
+
+          {!activeJourney && (
+            <HomeMapQuickDestinations
+              surfaceBg={surfaceBg}
+              borderColor={colors.border}
+              textColor={colors.text}
+              homeLabel={savedDestinations.home?.label}
+              workLabel={savedDestinations.work?.label}
+              onPressHome={() => handleSavedDestinationPress('home')}
+              onPressWork={() => handleSavedDestinationPress('work')}
+            />
+          )}
 
           {/* Status Strip: Perimeter Ready Count / Active Journey */}
           {!journeyLoading && activeJourney ? (
@@ -1388,6 +1829,8 @@ export default function HomeScreen() {
               <Text style={[styles.legendText, { color: colors.text }]} numberOfLines={1}>
                 {searchedLocation
                   ? `Showing stops near ${searchedLocation.name}`
+                    : !activeJourney && !showStopsOnMap
+                    ? 'Stops hidden - Tap All stops to show map stops'
                   : isLocating
                   ? 'Finding your GPS location...'
                   : locationError
@@ -1425,6 +1868,8 @@ export default function HomeScreen() {
             borderColor={colors.border}
             textColor={colors.text}
             showTraffic={showTraffic}
+            showStops={showStopsOnMap}
+            showHubs={showHubsOnMap}
             showRestrooms={showRestrooms}
             showWifi={showWifi}
             showIncidents={showIncidents}
@@ -1432,6 +1877,8 @@ export default function HomeScreen() {
             wifiCount={wifiCount}
             incidentCount={incidentCount}
             onToggleTraffic={() => setShowTraffic((prev) => !prev)}
+            onToggleStops={() => setShowStopsOnMap((previous) => !previous)}
+            onToggleHubs={() => setShowHubsOnMap((previous) => !previous)}
             onToggleRestrooms={() => setShowRestrooms((prev) => !prev)}
             onToggleWifi={() => setShowWifi((prev) => !prev)}
             onToggleIncidents={() => setShowIncidents((prev) => !prev)}
@@ -1443,7 +1890,7 @@ export default function HomeScreen() {
           borderColor={colors.border}
           textColor={colors.text}
           accentColor={colors.primary}
-          top={topOverlayOffset + 156}
+          top={topOverlayOffset + 204}
           showAllPerimeters={showAllPerimeters}
           isRefreshing={isStopsLoading || isLayersLoading}
           onShowLegend={() => Alert.alert(
@@ -1920,7 +2367,7 @@ export default function HomeScreen() {
             stopName={waitingDrawerStop.name}
             onWaitingSet={() => {
               setWaitingDrawerStop(null);
-              fetchStopsAndWaiting();
+              void fetchStopsAndWaiting(undefined, true);
               refreshActiveJourney?.();
             }}
           />

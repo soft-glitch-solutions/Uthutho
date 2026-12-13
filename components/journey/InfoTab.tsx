@@ -6,7 +6,6 @@ import {
   Text,
   TouchableOpacity,
   StyleSheet,
-  Alert,
   Dimensions,
   TextInput,
   FlatList,
@@ -43,6 +42,8 @@ import { VerticalRouteTimeline } from '@/components/journey/VerticalRouteTimelin
 import { ConnectionError } from '@/components/journey/ConnectionError';
 import { JourneyStop, Passenger } from '@/types/journey';
 import { JourneyChat } from './JourneyChat';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 const BRAND = '#1ea2b1';
 const ORANGE = '#f97316';

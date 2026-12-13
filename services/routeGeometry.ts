@@ -1,12 +1,35 @@
 // services/routeGeometry.ts
-import { taxiRoutesData, haversineDistance, RouteMatch } from '@/data/taxiRoutes';
+import { getRoadRouteGeometry } from '@/services/roadRouteService';
+import type { RoutePoint } from '@/services/roadRouteService';
 
 export interface RouteGeometry {
-    points: Array<{ latitude: number; longitude: number }>;
+    points: RoutePoint[];
     distance: number;
     duration: number;
     polyline: string;
 }
+
+interface TaxiRouteGeometry {
+    coordinates: [number, number][];
+    shapeLength: number;
+}
+
+const haversineDistance = (
+    latitude1: number,
+    longitude1: number,
+    latitude2: number,
+    longitude2: number
+): number => {
+    const radians = (degrees: number) => degrees * Math.PI / 180;
+    const latitudeDelta = radians(latitude2 - latitude1);
+    const longitudeDelta = radians(longitude2 - longitude1);
+    const a =
+        Math.sin(latitudeDelta / 2) ** 2 +
+        Math.cos(radians(latitude1)) *
+        Math.cos(radians(latitude2)) *
+        Math.sin(longitudeDelta / 2) ** 2;
+    return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+};
 
 // Match user location to nearest taxi route point
 export const matchToTaxiRoute = (
@@ -36,8 +59,8 @@ export const matchToTaxiRoute = (
 export const getHybridRoute = async (
     userLocation: { latitude: number; longitude: number },
     destination: string,
-    selectedRoute: TaxiRoute
-): Promise<{ walkingPath: RouteGeometry; taxiPath: RouteGeometry; combinedPoints: any[] } | null> => {
+    selectedRoute: TaxiRouteGeometry
+): Promise<{ walkingPath: RouteGeometry; taxiPath: RouteGeometry; combinedPoints: RoutePoint[] } | null> => {
 
     // Find closest point on taxi route to user
     const match = matchToTaxiRoute(userLocation.latitude, userLocation.longitude, selectedRoute);
@@ -51,7 +74,8 @@ export const getHybridRoute = async (
     };
 
     // Simulate walking path (in real app, use Google Directions API)
-    const walkingPath = simulateWalkingPath(userLocation, pickupPoint);
+    const walkingPath = await getRoadRouteGeometry(userLocation, pickupPoint, 'WALKING');
+    if (!walkingPath) return null;
 
     // Convert taxi route coordinates to point format
     const taxiPath = {
@@ -70,36 +94,10 @@ export const getHybridRoute = async (
     return { walkingPath, taxiPath, combinedPoints };
 };
 
-// Simulate walking path (for demo - replace with actual Directions API)
-const simulateWalkingPath = (
-    from: { latitude: number; longitude: number },
-    to: { latitude: number; longitude: number }
-): RouteGeometry => {
-    const points = [from, to];
-    const distance = haversineDistance(from.latitude, from.longitude, to.latitude, to.longitude);
-    return {
-        points,
-        distance,
-        duration: distance / 5 * 60, // 5 km/h walking speed
-        polyline: '',
-    };
-};
-
-// Fallback to Google Directions API when needed
 export const getRouteGeometry = async (
     origin: { latitude: number; longitude: number },
     destination: { latitude: number; longitude: number },
     mode: 'DRIVING' | 'WALKING' | 'TRANSIT' = 'DRIVING'
 ): Promise<RouteGeometry | null> => {
-    // In a real app, call Google Directions API here
-    // For now, return a direct line between points
-    const points = [origin, destination];
-    const distance = haversineDistance(origin.latitude, origin.longitude, destination.latitude, destination.longitude);
-
-    return {
-        points,
-        distance,
-        duration: mode === 'WALKING' ? distance / 5 * 60 : distance / 30 * 60,
-        polyline: '',
-    };
+      return getRoadRouteGeometry(origin, destination, mode);
 };

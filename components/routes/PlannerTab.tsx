@@ -10,7 +10,6 @@ import {
   ActivityIndicator,
   Animated,
   Platform,
-  Alert,
   Dimensions,
   Linking,
 } from 'react-native';
@@ -58,6 +57,8 @@ import {
   getAllDestinations,
   type TaxiRoute
 } from '@/data/taxiRoutes';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 

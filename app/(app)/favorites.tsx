@@ -7,7 +7,6 @@ import {
   ScrollView,
   TextInput,
   TouchableOpacity,
-  Alert,
   Dimensions,
   Platform,
   SafeAreaView,
@@ -43,6 +42,8 @@ import { useTheme } from '@/context/ThemeContext';
 import { searchAddresses } from '@/services/addressAutocomplete';
 import { useRouter, useFocusEffect } from 'expo-router';
 import * as Location from 'expo-location';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const isDesktop = SCREEN_WIDTH >= 1024;

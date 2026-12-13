@@ -4,7 +4,6 @@ import {
   View,
   KeyboardAvoidingView,
   Platform,
-  Alert,
   Text,
   StyleSheet,
   TouchableOpacity,
@@ -30,6 +29,8 @@ import { useJourneyData } from '@/components/journey/hooks/useJourneyData';
 import { useJourneyActions } from '@/components/journey/hooks/useJourneyActions';
 import { useLocationUpdates } from '@/components/journey/hooks/useLocationUpdates';
 import { useChat } from '@/components/journey/hooks/useChat';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 // Premium Header Component
 const PremiumHeader = ({ onBack, onProfile, userProfile }: any) => {

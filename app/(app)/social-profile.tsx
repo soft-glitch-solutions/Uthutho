@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, Image, ActivityIndicator, Alert, Pressable, ScrollView, FlatList, Modal, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, Image, ActivityIndicator, Pressable, ScrollView, FlatList, Modal, TouchableOpacity } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { useTheme } from '../../context/ThemeContext';
 import { MaterialIcons } from '@expo/vector-icons';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 const SkeletonLoader = () => (
   <View style={styles.skeletonContainer}>

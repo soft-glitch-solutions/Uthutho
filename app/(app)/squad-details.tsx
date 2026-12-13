@@ -6,8 +6,7 @@ import {
   TouchableOpacity,
   StyleSheet,
   Image,
-  ActivityIndicator,
-  Alert
+  ActivityIndicator
 } from 'react-native';
 import {
   ShieldCheck,
@@ -26,6 +25,8 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { supabase } from '@/lib/supabase';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, { FadeInDown, FadeInUp } from 'react-native-reanimated';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 const BRAND_COLOR = '#1ea2b1';
 

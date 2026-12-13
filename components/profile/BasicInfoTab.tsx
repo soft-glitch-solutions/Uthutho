@@ -9,8 +9,7 @@ import {
   Modal, 
   TextInput, 
   ScrollView,
-  Platform,
-  Alert
+  Platform
 } from 'react-native';
 import {
   Mail,
@@ -27,6 +26,8 @@ import {
   Save,
   X
 } from 'lucide-react-native';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 interface BasicInfoTabProps {
   colors: any;

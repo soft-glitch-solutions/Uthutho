@@ -7,10 +7,11 @@ import {
   ScrollView,
   TouchableOpacity,
   Animated,
-  Dimensions,
-  Alert
+  Dimensions
 } from 'react-native';
 import { MapPin, Users, Car, Train, Bus, User, Lock } from 'lucide-react-native';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 

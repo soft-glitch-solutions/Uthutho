@@ -5,9 +5,9 @@ import {
   TouchableOpacity,
   StyleSheet,
   Dimensions,
-  SafeAreaView,
   Image,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Bell, Plus, MapPin, Bus, PenLine } from 'lucide-react-native';
 import { Community } from '@/types/feeds';
 import { useTheme } from '@/context/ThemeContext';
@@ -41,7 +41,7 @@ const Header: React.FC<HeaderProps> = ({
   const hasCommunity = !!selectedCommunity;
 
   return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
+    <SafeAreaView edges={['top']} style={[styles.safeArea, { backgroundColor: colors.background }]}>
       {/* ── Top bar ── */}
       <View style={styles.topBar}>
         {/* Left: label / type badge */}

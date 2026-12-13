@@ -3,7 +3,6 @@ import {
   View,
   Text,
   Pressable,
-  Alert,
   StyleSheet,
   Dimensions,
   Image,
@@ -13,6 +12,8 @@ import { useRouter } from 'expo-router';
 import { MapPin, Flag, Route, Users, ChevronLeft, ChevronRight } from 'lucide-react-native';
 import { useTheme } from '@/context/ThemeContext';
 import FavoritesSkeleton from './skeletons/FavoritesSkeleton';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const isDesktop = SCREEN_WIDTH >= 1024;

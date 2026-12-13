@@ -8,11 +8,12 @@ import {
   ScrollView,
   TextInput,
   Image,
-  Alert,
 } from 'react-native';
 import { X, CreditCard } from 'lucide-react-native';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hook/useAuth';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 // Define the card type
 export type CardType = 'myciti' | 'golden_arrow' | 'go_george' | 'rea_vaya' | 'gautrain';

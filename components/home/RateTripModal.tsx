@@ -5,7 +5,6 @@ import {
   StyleSheet,
   Modal,
   TextInput,
-  Alert,
   TouchableOpacity,
   ScrollView,
   ActivityIndicator,
@@ -13,6 +12,8 @@ import {
 import { Star, X, Calendar, Award, Leaf, Clock } from 'lucide-react-native';
 import { format } from 'date-fns';
 import { supabase } from '@/lib/supabase';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 const BRAND_COLOR = '#1ea2b1';
 

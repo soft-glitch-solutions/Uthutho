@@ -1,12 +1,13 @@
 // components/feeds/PostList.tsx
 import React from 'react';
-import { FlatList, View, StyleSheet, RefreshControl, Dimensions } from 'react-native';
+import { FlatList, View, StyleSheet, RefreshControl, Dimensions, Platform } from 'react-native';
 import { Post } from '@/types/feeds';
 import { Community } from '@/types/feeds';
 import PostCreation from './PostCreation';
 import PostCard from './PostCard';
 import EmptyPosts from './EmptyPosts';
-import NativeAd from './NativeAd'; // Import the NativeAd component
+import NativeAd from './NativeAd';
+import { useSubscription } from '@/context/SubscriptionContext';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const isDesktop = SCREEN_WIDTH >= 1024;
@@ -53,14 +54,15 @@ const PostList: React.FC<PostListProps> = ({
   isFollowingPreview = false,
 }) => {
   const desktopMode = isDesktop || propIsDesktop;
-
+  const { isAdFree } = useSubscription();
+  const adsEnabled = Platform.OS === 'android' && !isAdFree;
 
   // Intersperse ads into the posts list
-  const dataWithAds: PostListItem[] = isAdFree
+  const dataWithAds: PostListItem[] = !adsEnabled
     ? posts
     : posts.reduce<PostListItem[]>((acc, post, index) => {
       acc.push(post);
-      if ((index + 1) % 5 === 0) {
+      if ((index + 1) % 2 === 0) {
         acc.push({ isAd: true, id: `ad-${index}` });
       }
       return acc;

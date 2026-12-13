@@ -6,7 +6,6 @@ import {
   ScrollView,
   TouchableOpacity,
   TextInput,
-  Alert,
   Platform,
   KeyboardAvoidingView,
 } from 'react-native';
@@ -22,6 +21,8 @@ import {
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/hook/useAuth';
 import RNPickerSelect from 'react-native-picker-select';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 export default function CreatePublicTransportScreen() {
   const router = useRouter();

@@ -41,7 +41,7 @@
     },
     "android": {
       "package": "com.softglitch.uthutho",
-      "versionCode": 39,
+      "versionCode": 45,
       "edgeToEdgeEnabled": true,
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {

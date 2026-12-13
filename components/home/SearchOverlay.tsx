@@ -13,7 +13,6 @@ import {
   BackHandler,
   ActivityIndicator,
   TextInput as RNTextInput,
-  Alert,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import {
@@ -36,32 +35,13 @@ import {
 import { supabase } from '@/lib/supabase';
 import * as Location from 'expo-location';
 import { useTheme } from '@/context/ThemeContext';
-import { getGooglePlacesApiKey, searchAddresses, reverseGeocode, type AddressSuggestion } from '@/services/addressAutocomplete';
+import { searchAddresses, reverseGeocode, type AddressSuggestion } from '@/services/addressAutocomplete';
 import { calculateDistance as calcDistKm } from '@/utils/distance';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
-
-// Conditionally import GooglePlacesTextInput only for native
-let GooglePlacesTextInput: any = null;
-if (Platform.OS !== 'web') {
-  GooglePlacesTextInput = require('react-native-google-places-textinput').default;
-}
-
-// South Africa only - restrict to ZA
-const SOUTH_AFRICA_REGION_CODE = 'za';
-const SOUTH_AFRICA_BIAS = {
-  circle: {
-    center: {
-      latitude: -28.4795,
-      longitude: 24.6726,
-    },
-    radius: 50000,
-  },
-};
-
-// Use shared platform Google Places API key helper
-const GOOGLE_PLACES_API_KEY = getGooglePlacesApiKey();
 
 interface SearchOverlayProps {
   visible: boolean;
@@ -163,8 +143,7 @@ const SaveAddressModal = ({
   );
 };
 
-// Web / Fallback Google Places + Stop Search Component
-const WebAddressSearch = ({
+const AddressSearchInput = ({
   onAddressSelect,
   placeholder,
   onTextChange,
@@ -416,8 +395,6 @@ const SearchOverlay = ({ visible, onClose, initialY = 160, onAddressSelected }: 
     longitude: number;
     fullAddress: string;
   } | null>(null);
-
-  const placesRef = useRef<any>(null);
 
   const anims = useRef({
     opacity: new Animated.Value(0),
@@ -931,42 +908,6 @@ const SearchOverlay = ({ visible, onClose, initialY = 160, onAddressSelected }: 
     }
   }, [visible, userLocation, isSearchFocused]);
 
-  // Handle native place selection from Google Places
-  const handlePlaceSelected = async (place: any) => {
-    console.log('📍 Native place selected:', place);
-    let lat = null;
-    let lng = null;
-    let formattedAddress = '';
-    let shortName = '';
-
-    if (place.details?.location?.lat && place.details?.location?.lng) {
-      lat = place.details.location.lat;
-      lng = place.details.location.lng;
-      formattedAddress = place.details.formattedAddress || place.description;
-      shortName = place.structured_formatting?.main_text || formattedAddress.split(',')[0];
-    } else if (place.geometry?.location?.lat && place.geometry?.location?.lng) {
-      lat = place.geometry.location.lat;
-      lng = place.geometry.location.lng;
-      formattedAddress = place.formatted_address || place.name;
-      shortName = place.name || formattedAddress.split(',')[0];
-    }
-
-    if (lat && lng) {
-      const searchResult: SearchResult = {
-        id: `place-${Date.now()}`,
-        name: shortName,
-        type: 'address',
-        data: { latitude: lat, longitude: lng, address: formattedAddress },
-        coords: { latitude: lat, longitude: lng },
-        contextTitle: formattedAddress,
-        fullAddress: formattedAddress
-      };
-
-      saveRecentSearch(searchResult);
-      navigateToSearchResults(lat, lng, shortName, formattedAddress);
-    }
-  };
-
   const SuccessModal = () => (
     <Modal
       visible={showSuccessModal}
@@ -995,94 +936,10 @@ const SearchOverlay = ({ visible, onClose, initialY = 160, onAddressSelected }: 
   );
 
   const renderSearchInput = () => {
-    if (Platform.OS === 'web') {
-      return (
-        <WebAddressSearch
-          onAddressSelect={handleAddressSelect}
-          placeholder={isGettingLocation ? "Detecting your location..." : "Search in South Africa..."}
-          onTextChange={setSearchQuery}
-          userLat={userLocation?.latitude}
-          userLon={userLocation?.longitude}
-          onFocusChange={setIsSearchFocused}
-        />
-      );
-    }
-
-    if (GooglePlacesTextInput && GOOGLE_PLACES_API_KEY) {
-      return (
-        <GooglePlacesTextInput
-          ref={placesRef}
-          apiKey={GOOGLE_PLACES_API_KEY}
-          placeholder={isGettingLocation ? "Detecting your location..." : "Search in South Africa..."}
-          onPlaceSelect={handlePlaceSelected}
-          fetchDetails={true}
-          showLoadingIndicator={true}
-          showClearButton={true}
-          debounceDelay={300}
-          minCharsToFetch={2}
-          languageCode="en"
-          includedRegionCodes={[SOUTH_AFRICA_REGION_CODE]}
-          locationBias={{
-            circle: {
-              center: userLocation
-                ? { latitude: userLocation.latitude, longitude: userLocation.longitude }
-                : SOUTH_AFRICA_BIAS.circle.center,
-              radius: userLocation ? 30000 : SOUTH_AFRICA_BIAS.circle.radius,
-            },
-          }}
-          types={['geocode', 'establishment']}
-          enableDebug={__DEV__}
-          onFocus={() => setIsSearchFocused(true)}
-          onBlur={() => setIsSearchFocused(false)}
-          style={{
-            container: { zIndex: 100 },
-            inputContainer: {
-              backgroundColor: '#1A1D1E',
-              borderRadius: 16,
-              height: 54,
-              paddingHorizontal: 16,
-              borderWidth: 0,
-              flexDirection: 'row',
-              alignItems: 'center',
-            },
-            input: {
-              color: '#FFFFFF',
-              fontSize: 16,
-              flex: 1,
-              marginLeft: 12,
-            },
-            suggestionsContainer: {
-              backgroundColor: '#1A1D1E',
-              borderRadius: 16,
-              marginTop: 8,
-              maxHeight: 300,
-              elevation: 5,
-              shadowColor: '#000',
-              shadowOffset: { width: 0, height: 4 },
-              shadowOpacity: 0.3,
-              shadowRadius: 8,
-            },
-            suggestionItem: {
-              paddingHorizontal: 16,
-              paddingVertical: 14,
-              borderBottomWidth: 1,
-              borderBottomColor: '#2A2D2E',
-            },
-            suggestionText: {
-              main: { color: '#FFFFFF', fontSize: 14 },
-              secondary: { color: '#888888', fontSize: 12, marginTop: 2 },
-            },
-            loadingIndicator: { color: '#1ea2b1' },
-            placeholder: { color: '#888888' },
-          }}
-        />
-      );
-    }
-
     return (
-      <WebAddressSearch
+      <AddressSearchInput
         onAddressSelect={handleAddressSelect}
-        placeholder={isGettingLocation ? "Detecting your location..." : "Search Google Places or stops..."}
+        placeholder={isGettingLocation ? "Detecting your location..." : "Search Google Places, addresses or stops..."}
         onTextChange={setSearchQuery}
         userLat={userLocation?.latitude}
         userLon={userLocation?.longitude}

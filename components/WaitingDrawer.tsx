@@ -6,7 +6,6 @@ import {
   TouchableOpacity, 
   ScrollView, 
   Modal, 
-  Alert, 
   Animated, 
   Image,
   Dimensions,
@@ -18,6 +17,8 @@ import { Clock, Users, CircleCheck as CheckCircle, Search, UserPlus, ChevronRigh
 import { supabase } from '@/lib/supabase';
 import { useJourneyContext } from '@/context/JourneyContext';
 import SuggestRouteForStopModal from '@/components/home/SuggestRouteForStopModal';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const IS_SMALL_SCREEN = SCREEN_HEIGHT < 700; // For 667px height

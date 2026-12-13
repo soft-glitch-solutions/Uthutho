@@ -3,13 +3,14 @@
 
 import { useState, useCallback, useEffect, useRef } from 'react';
 import {
-  Alert,
   Platform,
   Share as RNShare,
 } from 'react-native';
 import { supabase } from '@/lib/supabase';
 import { captureRef } from 'react-native-view-shot';
 import { Community, Post } from '@/types/feeds';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 export interface PublicUpdate {
   id: string;
@@ -1007,6 +1008,12 @@ export const useFeedsData = (userId: string) => {
 
   useEffect(() => {
     let mounted = true;
+    setPosts([]);
+    setCommunities([ALL_COMMUNITY]);
+    setSelectedCommunity(ALL_COMMUNITY);
+    setAllCommunities([]);
+    setUserProfile(null);
+    setUnreadNotifications(0);
 
     const initialize = async () => {
       setLoading(true);
@@ -1014,7 +1021,6 @@ export const useFeedsData = (userId: string) => {
       try {
         const tasks: Promise<any>[] = [
           loadAllCommunities(),
-          loadPublicUpdates(),
         ];
 
         if (userId && isValidUUIDValue(userId)) {
@@ -1044,7 +1050,6 @@ export const useFeedsData = (userId: string) => {
   }, [
     userId,
     loadAllCommunities,
-    loadPublicUpdates,
     loadFavoriteCommunities,
     loadNotificationCount,
     loadUserProfile,
@@ -1096,6 +1101,7 @@ export const useFeedsData = (userId: string) => {
     userProfile,
 
     // Setters
+    setCommunities,
     setPosts,
     setNewPost,
     setSearchQuery,

@@ -6,7 +6,6 @@ import {
   FlatList,
   TouchableOpacity,
   RefreshControl,
-  Alert,
   Platform,
   Dimensions,
   ScrollView,
@@ -18,6 +17,8 @@ import { useAuth } from '@/hook/useAuth';
 import { useFavorites } from '@/hook/useFavorites';
 import PostCard from '@/components/feeds/PostCard';
 import SkeletonLoader from '@/components/feeds/SkeletonLoader';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const isDesktop = SCREEN_WIDTH >= 1024;

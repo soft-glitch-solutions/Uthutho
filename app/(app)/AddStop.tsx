@@ -4,7 +4,6 @@ import {
   Text,
   TextInput,
   StyleSheet,
-  Alert,
   Modal,
   TouchableOpacity,
   ScrollView,
@@ -15,6 +14,8 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { useTheme } from '@/context/ThemeContext';
 import { MapPin, CheckCircle, ChevronDown, ChevronUp, X } from 'lucide-react-native';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 export default function AddStop() {
   const { colors } = useTheme();

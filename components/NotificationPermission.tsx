@@ -1,8 +1,10 @@
 // components/NotificationPermission.tsx
 import React, { useState } from 'react';
-import { View, Text, Alert, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { notificationService } from '@/lib/notifications';
 import { useAuth } from '@/hook/useAuth';
+import { AppAlert as Alert } from '@/components/ui/AppAlert';
+
 
 export function NotificationPermission() {
   const { user } = useAuth();
