@@ -230,7 +230,7 @@ const BRIBE_COST_BASE = 100;
 const STREAK_BONUS_START = 2;
 const COP_GRACE_STEPS = 7;
 const COP_SPEED = 2.45;
-const PLAYER_SPEED = 9.2;
+const PLAYER_SPEED = 15;
 const COP_MOVE_INTERVAL = 1.05;
 const BOARDING_PAUSE_DURATION = 0.24;
 
@@ -1133,6 +1133,238 @@ const FuelStationSvg: React.FC<{
   );
 };
 
+interface StaticBoardLayerProps {
+  safeZoneSet: Set<string>;
+  roadTiles: Point[];
+  buildings: BuildingTile[];
+  maze: MazeCell[][];
+  segmentRoute: Point[];
+  gridSize: number;
+  ox: number;
+  oy: number;
+  cellSize: number;
+  wallThickness: number;
+}
+
+const StaticBoardLayer = React.memo(function StaticBoardLayer({
+  safeZoneSet,
+  roadTiles,
+  buildings,
+  maze,
+  segmentRoute,
+  gridSize,
+  ox,
+  oy,
+  cellSize,
+  wallThickness,
+}: StaticBoardLayerProps) {
+  return (
+    <>
+      {Array.from(safeZoneSet).map((key) => {
+        const [x, y] = key.split(',').map(Number);
+        return (
+          <Rect
+            key={`safe-${key}`}
+            x={ox + x * cellSize}
+            y={oy + y * cellSize}
+            width={cellSize}
+            height={cellSize}
+            fill="#10b981"
+            fillOpacity={0.13}
+          />
+        );
+      })}
+
+      {roadTiles.map((tile) => (
+        <Rect
+          key={`road-${tile.x}-${tile.y}`}
+          x={ox + tile.x * cellSize}
+          y={oy + tile.y * cellSize}
+          width={cellSize}
+          height={cellSize}
+          fill="#141416"
+          stroke="#1f1f23"
+          strokeWidth={1}
+        />
+      ))}
+
+      {buildings.map((building) => {
+        const px = ox + building.x * cellSize;
+        const py = oy + building.y * cellSize;
+        if (building.isGrassPatch) {
+          return (
+            <GrassTileSvg
+              key={`bldg-${building.x}-${building.y}`}
+              px={px}
+              py={py}
+              s={cellSize}
+              seed={building.seed}
+            />
+          );
+        }
+        return (
+          <SABuildingSvg
+            key={`bldg-${building.x}-${building.y}`}
+            px={px}
+            py={py}
+            s={cellSize}
+            typeId={SA_BUILDINGS[building.buildingIndex]}
+          />
+        );
+      })}
+
+      <G>
+        {maze.map((row, y) =>
+          row.map((cell, x) => {
+            const px = ox + x * cellSize;
+            const py = oy + y * cellSize;
+            return (
+              <G key={`wall-${x}-${y}`}>
+                {cell.walls[0] && (
+                  <Line
+                    x1={px}
+                    y1={py}
+                    x2={px + cellSize}
+                    y2={py}
+                    stroke="#1ea2b1"
+                    strokeOpacity={0.8}
+                    strokeWidth={wallThickness}
+                    strokeLinecap="round"
+                  />
+                )}
+                {cell.walls[1] && (
+                  <Line
+                    x1={px + cellSize}
+                    y1={py}
+                    x2={px + cellSize}
+                    y2={py + cellSize}
+                    stroke="#1ea2b1"
+                    strokeOpacity={0.8}
+                    strokeWidth={wallThickness}
+                    strokeLinecap="round"
+                  />
+                )}
+                {cell.walls[2] && (
+                  <Line
+                    x1={px}
+                    y1={py + cellSize}
+                    x2={px + cellSize}
+                    y2={py + cellSize}
+                    stroke="#1ea2b1"
+                    strokeOpacity={0.8}
+                    strokeWidth={wallThickness}
+                    strokeLinecap="round"
+                  />
+                )}
+                {cell.walls[3] && (
+                  <Line
+                    x1={px}
+                    y1={py}
+                    x2={px}
+                    y2={py + cellSize}
+                    stroke="#1ea2b1"
+                    strokeOpacity={0.8}
+                    strokeWidth={wallThickness}
+                    strokeLinecap="round"
+                  />
+                )}
+              </G>
+            );
+          })
+        )}
+      </G>
+
+      {segmentRoute.length >= 2 && (
+        <G>
+          {segmentRoute.map((point, index) => (
+            <Rect
+              key={`rg-${index}`}
+              x={ox + point.x * cellSize}
+              y={oy + point.y * cellSize}
+              width={cellSize}
+              height={cellSize}
+              fill="#1ea2b1"
+              fillOpacity={0.12}
+            />
+          ))}
+          <Path
+            d={segmentRoute
+              .map((point, index) => {
+                const x = ox + point.x * cellSize + cellSize / 2;
+                const y = oy + point.y * cellSize + cellSize / 2;
+                return `${index === 0 ? 'M' : 'L'} ${x} ${y}`;
+              })
+              .join(' ')}
+            stroke="#1ea2b1"
+            strokeOpacity={0.92}
+            strokeWidth={Math.max(2, cellSize * 0.075)}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeDasharray={`${cellSize * 0.15}, ${cellSize * 0.18}`}
+            fill="none"
+          />
+          {(() => {
+            const end = segmentRoute[segmentRoute.length - 1];
+            const x = ox + end.x * cellSize + cellSize / 2;
+            const y = oy + end.y * cellSize + cellSize / 2;
+            return (
+              <G>
+                <Circle cx={x} cy={y} r={cellSize * 0.2} fill="#1ea2b1" fillOpacity={0.35} />
+                <Circle cx={x} cy={y} r={cellSize * 0.11} fill="#1ea2b1" />
+              </G>
+            );
+          })()}
+        </G>
+      )}
+
+      <G>
+        <Circle
+          cx={ox + cellSize / 2}
+          cy={oy + cellSize / 2}
+          r={cellSize * 0.26}
+          stroke="#10b981"
+          strokeOpacity={0.75}
+          strokeWidth={Math.max(1.5, cellSize * 0.04)}
+          fill="#10b981"
+          fillOpacity={0.16}
+        />
+        <Circle
+          cx={ox + cellSize / 2}
+          cy={oy + cellSize / 2}
+          r={cellSize * 0.1}
+          fill="#10b981"
+        />
+      </G>
+
+      <G
+        transform={`translate(${ox + (gridSize - 1) * cellSize + cellSize / 2}, ${
+          oy + (gridSize - 1) * cellSize + cellSize / 2
+        })`}
+      >
+        <Line
+          x1={-cellSize * 0.16}
+          y1={cellSize * 0.24}
+          x2={-cellSize * 0.16}
+          y2={-cellSize * 0.24}
+          stroke="#ffffff"
+          strokeWidth={Math.max(1.8, cellSize * 0.045)}
+          strokeLinecap="round"
+        />
+        <Rect
+          x={-cellSize * 0.16}
+          y={-cellSize * 0.24}
+          width={cellSize * 0.34}
+          height={cellSize * 0.22}
+          rx={2}
+          fill="#1ea2b1"
+          stroke="#ffffff"
+          strokeWidth={1}
+        />
+      </G>
+    </>
+  );
+});
+
 /* ============================================================
    MAIN ANDROID SCREEN COMPONENT
    ============================================================ */
@@ -1901,7 +2133,7 @@ export default function UthuthoRouteRunnerScreen() {
         }
         autoMovePathRef.current.shift();
         if (autoMovePathRef.current.length > 0) {
-          autoMoveTimerRef.current = setTimeout(advanceAlongPath, 150);
+          autoMoveTimerRef.current = setTimeout(advanceAlongPath, 100);
         }
       };
 
@@ -1923,6 +2155,8 @@ export default function UthuthoRouteRunnerScreen() {
      ============================================================ */
 
   useEffect(() => {
+    if (screen !== 'playing' || settingsOpen || adBannerText) return;
+
     let rafId: number;
     let lastTime = Date.now();
 
@@ -2041,7 +2275,7 @@ export default function UthuthoRouteRunnerScreen() {
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [adBannerText, handleCaught, handleRushExpired, settingsOpen]);
+  }, [adBannerText, handleCaught, handleRushExpired, screen, settingsOpen]);
 
   /* ============================================================
      REWARDED AD & PIT-STOP HANDLERS (MOBILE AD SDK READY)
@@ -2245,189 +2479,18 @@ export default function UthuthoRouteRunnerScreen() {
             viewBox={`0 0 ${Math.max(1, width)} ${Math.max(1, height)}`}
           >
             <Rect x={0} y={0} width={width} height={height} fill="#000000" />
-
-            {/* Safe Zone Auras */}
-            {Array.from(s.safeZoneSet).map((k) => {
-              const [sx, sy] = k.split(',').map(Number);
-              return (
-                <Rect
-                  key={`safe-${k}`}
-                  x={ox + sx * cellSize}
-                  y={oy + sy * cellSize}
-                  width={cellSize}
-                  height={cellSize}
-                  fill="#10b981"
-                  fillOpacity={0.13}
-                />
-              );
-            })}
-
-            {/* Paved Road Tiles */}
-            {s.roadTiles.map((t) => (
-              <Rect
-                key={`road-${t.x}-${t.y}`}
-                x={ox + t.x * cellSize}
-                y={oy + t.y * cellSize}
-                width={cellSize}
-                height={cellSize}
-                fill="#141416"
-                stroke="#1f1f23"
-                strokeWidth={1}
-              />
-            ))}
-
-            {/* 16 South African Landmarks & Grass Patches */}
-            {s.buildings.map((b) => {
-              const px = ox + b.x * cellSize;
-              const py = oy + b.y * cellSize;
-              const bId = SA_BUILDINGS[b.buildingIndex];
-              if (b.isGrassPatch) {
-                return (
-                  <GrassTileSvg
-                    key={`bldg-${b.x}-${b.y}`}
-                    px={px}
-                    py={py}
-                    s={cellSize}
-                    seed={b.seed}
-                  />
-                );
-              }
-              return (
-                <SABuildingSvg
-                  key={`bldg-${b.x}-${b.y}`}
-                  px={px}
-                  py={py}
-                  s={cellSize}
-                  typeId={bId}
-                />
-              );
-            })}
-
-            {/* Maze Walls */}
-            <G>
-              {s.maze.map((row, y) =>
-                row.map((c, x) => {
-                  const px = ox + x * cellSize;
-                  const py = oy + y * cellSize;
-                  return (
-                    <G key={`wall-${x}-${y}`}>
-                      {c.walls[0] && (
-                        <Line
-                          x1={px}
-                          y1={py}
-                          x2={px + cellSize}
-                          y2={py}
-                          stroke="#1ea2b1"
-                          strokeOpacity={0.8}
-                          strokeWidth={wallThickness}
-                          strokeLinecap="round"
-                        />
-                      )}
-                      {c.walls[1] && (
-                        <Line
-                          x1={px + cellSize}
-                          y1={py}
-                          x2={px + cellSize}
-                          y2={py + cellSize}
-                          stroke="#1ea2b1"
-                          strokeOpacity={0.8}
-                          strokeWidth={wallThickness}
-                          strokeLinecap="round"
-                        />
-                      )}
-                      {c.walls[2] && (
-                        <Line
-                          x1={px}
-                          y1={py + cellSize}
-                          x2={px + cellSize}
-                          y2={py + cellSize}
-                          stroke="#1ea2b1"
-                          strokeOpacity={0.8}
-                          strokeWidth={wallThickness}
-                          strokeLinecap="round"
-                        />
-                      )}
-                      {c.walls[3] && (
-                        <Line
-                          x1={px}
-                          y1={py}
-                          x2={px}
-                          y2={py + cellSize}
-                          stroke="#1ea2b1"
-                          strokeOpacity={0.8}
-                          strokeWidth={wallThickness}
-                          strokeLinecap="round"
-                        />
-                      )}
-                    </G>
-                  );
-                })
-              )}
-            </G>
-
-            {/* Active Teal Route Highlights & Dashed Path */}
-            {s.segmentRoute.length >= 2 && (
-              <G>
-                {s.segmentRoute.map((p, idx) => (
-                  <Rect
-                    key={`rg-${idx}`}
-                    x={ox + p.x * cellSize}
-                    y={oy + p.y * cellSize}
-                    width={cellSize}
-                    height={cellSize}
-                    fill="#1ea2b1"
-                    fillOpacity={0.12}
-                  />
-                ))}
-                <Path
-                  d={s.segmentRoute
-                    .map((p, idx) => {
-                      const rx = ox + p.x * cellSize + cellSize / 2;
-                      const ry = oy + p.y * cellSize + cellSize / 2;
-                      return `${idx === 0 ? 'M' : 'L'} ${rx} ${ry}`;
-                    })
-                    .join(' ')}
-                  stroke="#1ea2b1"
-                  strokeOpacity={0.92}
-                  strokeWidth={Math.max(2, cellSize * 0.075)}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeDasharray={`${cellSize * 0.15}, ${cellSize * 0.18}`}
-                  fill="none"
-                />
-                {(() => {
-                  const end = s.segmentRoute[s.segmentRoute.length - 1];
-                  const ex = ox + end.x * cellSize + cellSize / 2;
-                  const ey = oy + end.y * cellSize + cellSize / 2;
-                  return (
-                    <G>
-                      <Circle cx={ex} cy={ey} r={cellSize * 0.2} fill="#1ea2b1" fillOpacity={0.35} />
-                      <Circle cx={ex} cy={ey} r={cellSize * 0.11} fill="#1ea2b1" />
-                    </G>
-                  );
-                })()}
-              </G>
-            )}
-
-            {/* Start Marker */}
-            <G>
-              <Circle
-                cx={ox + cellSize / 2}
-                cy={oy + cellSize / 2}
-                r={cellSize * 0.26}
-                stroke="#10b981"
-                strokeOpacity={0.75}
-                strokeWidth={Math.max(1.5, cellSize * 0.04)}
-                fill="#10b981"
-                fillOpacity={0.16}
-              />
-              <Circle
-                cx={ox + cellSize / 2}
-                cy={oy + cellSize / 2}
-                r={cellSize * 0.1}
-                fill="#10b981"
-              />
-            </G>
+            <StaticBoardLayer
+              safeZoneSet={s.safeZoneSet}
+              roadTiles={s.roadTiles}
+              buildings={s.buildings}
+              maze={s.maze}
+              segmentRoute={s.segmentRoute}
+              gridSize={gs}
+              ox={ox}
+              oy={oy}
+              cellSize={cellSize}
+              wallThickness={wallThickness}
+            />
 
             {/* Commuters at Taxi Stops */}
             {s.passengers.map((p, idx) => {
@@ -2456,33 +2519,6 @@ export default function UthuthoRouteRunnerScreen() {
                 clock={s.clock}
               />
             ))}
-
-            {/* Destination Rank Flag */}
-            <G
-              transform={`translate(${ox + (gs - 1) * cellSize + cellSize / 2}, ${
-                oy + (gs - 1) * cellSize + cellSize / 2
-              })`}
-            >
-              <Line
-                x1={-cellSize * 0.16}
-                y1={cellSize * 0.24}
-                x2={-cellSize * 0.16}
-                y2={-cellSize * 0.24}
-                stroke="#ffffff"
-                strokeWidth={Math.max(1.8, cellSize * 0.045)}
-                strokeLinecap="round"
-              />
-              <Rect
-                x={-cellSize * 0.16}
-                y={-cellSize * 0.24}
-                width={cellSize * 0.34}
-                height={cellSize * 0.22}
-                rx={2}
-                fill="#1ea2b1"
-                stroke="#ffffff"
-                strokeWidth={1}
-              />
-            </G>
 
             {/* Patrol Vans */}
             {s.cops.map((c, idx) => {

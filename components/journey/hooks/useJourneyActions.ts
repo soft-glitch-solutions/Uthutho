@@ -58,12 +58,7 @@ export function useJourneyActions(
 
     try {
       if (newStatus === 'arrived') {
-        const result = await completeJourney();
-        if (!result.success) {
-          Alert.alert('Error', result.error || 'Could not complete journey');
-          return;
-        }
-        setParticipantStatus('arrived');
+        await handleCompleteJourney();
         return;
       }
 
@@ -86,50 +81,68 @@ export function useJourneyActions(
       }
 
       let userStopOrder: number | null = null;
-      const statusUpdate = supabase
+      if (newStatus === 'picked_up') {
+        const { data: waitingEntry, error: waitingError } = await supabase
+          .from('stop_waiting')
+          .select('stop_id')
+          .eq('user_id', currentUserId)
+          .eq('journey_id', activeJourney.id)
+          .maybeSingle();
+
+        if (waitingError) throw waitingError;
+        if (!waitingEntry) {
+          Alert.alert('Error', 'Your boarding stop could not be found.');
+          return;
+        }
+
+        const { data: routeStop, error: routeStopError } = await supabase
+          .from('route_stops')
+          .select('order_number')
+          .eq('route_id', activeJourney.route_id)
+          .eq('stop_id', waitingEntry.stop_id)
+          .maybeSingle();
+
+        if (routeStopError) throw routeStopError;
+        if (!routeStop) {
+          Alert.alert('Error', 'Your boarding stop is no longer on this route.');
+          return;
+        }
+        userStopOrder = routeStop.order_number;
+      }
+
+      const { data: updatedParticipant, error: statusError } = await supabase
         .from('journey_participants')
         .update({ status: newStatus })
         .eq('journey_id', activeJourney.id)
         .eq('user_id', currentUserId)
-        .eq('is_active', true);
+        .eq('is_active', true)
+        .select('id')
+        .maybeSingle();
 
-      if (newStatus === 'picked_up') {
-        const [statusResult, stopResult] = await Promise.all([
-          statusUpdate,
-          supabase
-            .from('stop_waiting')
-            .select('stops(order_number)')
-            .eq('user_id', currentUserId)
-            .eq('journey_id', activeJourney.id)
-            .maybeSingle(),
-        ]);
-
-        if (stopResult.error) {
-          console.error('Error loading boarding stop:', stopResult.error);
-        } else {
-          const stop = Array.isArray(stopResult.data?.stops)
-            ? stopResult.data.stops[0]
-            : stopResult.data?.stops;
-          userStopOrder = stop?.order_number ?? null;
-        }
-
-        if (statusResult.error) {
-          console.error('Error updating participant status:', statusResult.error);
-          Alert.alert('Error', 'Failed to update status');
-          return;
-        }
-      } else {
-        const { error } = await statusUpdate;
-        if (error) {
-          console.error('Error updating participant status:', error);
-          Alert.alert('Error', 'Failed to update status');
-          return;
-        }
+      if (statusError) throw statusError;
+      if (!updatedParticipant) {
+        Alert.alert('Error', 'Your active journey participant could not be found.');
+        return;
       }
 
       setParticipantStatus(newStatus);
       
       if (newStatus === 'picked_up') {
+        if (userStopOrder === null) {
+          throw new Error('Your boarding stop sequence could not be determined.');
+        }
+
+        const { error: updateJourneyError } = await supabase
+          .from('journeys')
+          .update({
+            current_stop_sequence: userStopOrder,
+            last_ping_time: new Date().toISOString(),
+          })
+          .eq('id', activeJourney.id)
+          .eq('status', 'in_progress');
+
+        if (updateJourneyError) throw updateJourneyError;
+
         const { error: deleteError } = await supabase
           .from('stop_waiting')
           .delete()
@@ -144,20 +157,8 @@ export function useJourneyActions(
         setUserStopName?.('');
 
         void awardPoints(2);
-        void (async () => {
-          if (userStopOrder !== null) {
-            const { error: updateJourneyError } = await supabase
-              .from('journeys')
-              .update({ current_stop_sequence: userStopOrder })
-              .eq('id', activeJourney.id);
-            if (updateJourneyError) throw updateJourneyError;
-          }
-
-          await refreshActiveJourney?.();
-          await Promise.all([loadOtherPassengers?.(), loadJourneyStops?.()]);
-        })().catch((error) => {
-          console.error('Error refreshing journey after boarding:', error);
-        });
+        await refreshActiveJourney?.();
+        await Promise.all([loadOtherPassengers?.(), loadJourneyStops?.()]);
       }
     } catch (error) {
       console.error('Error updating participant status:', error);

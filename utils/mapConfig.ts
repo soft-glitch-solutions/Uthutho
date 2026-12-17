@@ -1,5 +1,4 @@
 import { Platform } from 'react-native';
-import Constants from 'expo-constants';
 
 /**
  * Web-only JavaScript Maps demo key (HTTP referrer restricted to web origins).
@@ -32,10 +31,6 @@ export function getHomeMapApiKey(): string {
   return (
     process.env.EXPO_PUBLIC_MOBILE_GOOGLE_MAPS_API_KEY ||
     process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY ||
-    process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY ||
-    (typeof Constants.expoConfig?.extra?.googlePlacesApiKey === 'string'
-      ? Constants.expoConfig.extra.googlePlacesApiKey
-      : '') ||
     ''
   );
 }

@@ -2,7 +2,7 @@ require('dotenv/config');
 
 module.exports = ({ config }) => {
   const googleMapsApiKey = process.env.GOOGLE_MAPS_ANDROID_API_KEY;
-  const googlePlacesApiKey = process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY || googleMapsApiKey;
+  const googlePlacesApiKey = process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY;
 
   if (process.env.EAS_BUILD_PLATFORM === 'android' && !googleMapsApiKey) {
     throw new Error(

@@ -6,7 +6,14 @@ import {
   loadAdMobSdk,
 } from './initializeAdMob.native';
 
-export type GameAdAction = 'detour' | 'fuel' | 'rush' | 'nextRoute' | 'adFreePass';
+export type GameAdAction =
+  | 'detour'
+  | 'fuel'
+  | 'rush'
+  | 'nextRoute'
+  | 'adFreePass'
+  | 'arcadeExtraLife'
+  | 'arcadeExtraTime';
 type RewardedAdInstance = ReturnType<
   AdMobSdk['RewardedAd']['createForAdRequest']
 >;

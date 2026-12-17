@@ -2,6 +2,7 @@ import React, { createContext, useState, useContext } from 'react';
 
 // Define the interface for waiting status
 interface WaitingStatus {
+  journeyId?: string;
   stopId: string;
   createdAt: string;
   routeId?: string;          // Added for route tracking
@@ -15,9 +16,9 @@ interface WaitingContextType {
   waitingStatus: WaitingStatus | null;
   setWaitingStatus: (status: WaitingStatus | null) => void;
   countdown: number;
-  setCountdown: (value: number) => void;
+  setCountdown: React.Dispatch<React.SetStateAction<number>>;
   autoDeleteCountdown: number;
-  setAutoDeleteCountdown: (value: number) => void;
+  setAutoDeleteCountdown: React.Dispatch<React.SetStateAction<number>>;
   selectedRoute: Route | null;         // Added for route selection
   setSelectedRoute: (route: Route | null) => void; // Added
 }
@@ -38,7 +39,7 @@ const WaitingContext = createContext<WaitingContextType | undefined>(undefined);
 export const WaitingProvider = ({ children }) => {
   const [waitingStatus, setWaitingStatus] = useState<WaitingStatus | null>(null);
   const [countdown, setCountdown] = useState(5);
-  const [autoDeleteCountdown, setAutoDeleteCountdown] = useState(300);
+  const [autoDeleteCountdown, setAutoDeleteCountdown] = useState(30 * 60);
   const [selectedRoute, setSelectedRoute] = useState<Route | null>(null); // New state for selected route
 
   return (

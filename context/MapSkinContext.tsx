@@ -66,9 +66,10 @@ export const SAN_ANDREAS_EXACT_STYLE: MapStyleElement[] = [
     stylers: [{ visibility: 'on' }, { color: '#38692d' }],
   },
   {
+    // Render man-made map features/building areas in white on the San Andreas map.
     featureType: 'landscape.man_made',
     elementType: 'geometry',
-    stylers: [{ visibility: 'on' }, { color: '#989898' }],
+    stylers: [{ visibility: 'on' }, { color: '#ffffff' }],
   },
   {
     featureType: 'landscape.man_made',
@@ -172,7 +173,7 @@ export const MAP_SKIN_OPTIONS: MapSkinOption[] = [
       labelStroke: '#000000',
       park: '#788c40',
       road: '#000000',
-      roadStroke: '#000000',
+      roadStroke: '#ffffff',
       arterial: '#000000',
       highway: '#000000',
       water: '#7088b0',

@@ -50,8 +50,6 @@ const StopBlock = ({
   const {
     waitingStatus,
     setWaitingStatus,
-    countdown,
-    setCountdown,
     autoDeleteCountdown,
     setAutoDeleteCountdown,
   } = useWaiting();
@@ -64,6 +62,7 @@ const StopBlock = ({
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [journeyToCancel, setJourneyToCancel] = useState<any>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [isMarkingPickedUp, setIsMarkingPickedUp] = useState(false);
   
   // Debug state
   const [debugPanelVisible, setDebugPanelVisible] = useState(false);
@@ -71,11 +70,13 @@ const StopBlock = ({
   const [debugWelcomeVisible, setDebugWelcomeVisible] = useState(false);
   
   const { activeJourney, loading: journeyLoading, refreshActiveJourney } = useJourneyContext();
+  const waitingStatusRef = useRef(waitingStatus);
+  waitingStatusRef.current = waitingStatus;
   
   const shimmerAnim = useRef(new Animated.Value(0)).current;
-  const checkIntervalRef = useRef<NodeJS.Timeout | null>(null);
-  const autoDeleteTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const countdownIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const checkIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const autoDeleteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const countdownIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
     const animation = Animated.loop(
@@ -274,29 +275,26 @@ const StopBlock = ({
         return;
       }
 
-      console.log('Deleting journey participant entry:', journeyToCancel.id);
-
       const { error: waitingError } = await supabase
         .from('stop_waiting')
         .delete()
         .eq('user_id', userId)
         .eq('journey_id', journeyToCancel.id);
 
-      if (waitingError) {
-        console.error('Error removing from stop_waiting:', waitingError);
-      }
+      if (waitingError) throw waitingError;
 
-      const { error: deleteError } = await supabase
+      const { error: participantError } = await supabase
         .from('journey_participants')
-        .delete()
+        .update({
+          is_active: false,
+          left_at: new Date().toISOString(),
+          status: 'arrived',
+        })
         .eq('user_id', userId)
-        .eq('journey_id', journeyToCancel.id);
+        .eq('journey_id', journeyToCancel.id)
+        .eq('is_active', true);
 
-      if (deleteError) {
-        console.error('Error deleting journey participant:', deleteError);
-      } else {
-        console.log('✅ Journey participant entry deleted');
-      }
+      if (participantError) throw participantError;
 
       const { data: remainingParticipants, error: checkError } = await supabase
         .from('journey_participants')
@@ -304,26 +302,18 @@ const StopBlock = ({
         .eq('journey_id', journeyToCancel.id)
         .eq('is_active', true);
 
-      if (checkError) {
-        console.error('Error checking remaining participants:', checkError);
-      }
+      if (checkError) throw checkError;
 
       if (!remainingParticipants || remainingParticipants.length === 0) {
-        console.log('No active participants left, marking journey as cancelled');
-        
         const { error: updateError } = await supabase
           .from('journeys')
           .update({
             status: 'cancelled',
-            completed_at: new Date().toISOString()
+            last_ping_time: new Date().toISOString(),
           })
           .eq('id', journeyToCancel.id);
 
-        if (updateError) {
-          console.error('Error updating journey status:', updateError);
-        } else {
-          console.log('✅ Journey marked as cancelled');
-        }
+        if (updateError) throw updateError;
       }
 
       const { data: driverData } = await supabase
@@ -334,27 +324,18 @@ const StopBlock = ({
         .eq('is_active', true)
         .maybeSingle();
 
-      if (driverData && journeyToCancel.driver_id === driverData.id) {
-        console.log('User is a driver, updating driver_journeys');
-        
-        await supabase
+      if (driverData) {
+        const { error: driverJourneyError } = await supabase
           .from('driver_journeys')
           .update({
             status: 'cancelled',
             completed_at: new Date().toISOString()
           })
           .eq('driver_id', driverData.id)
-          .eq('journey_id', journeyToCancel.id);
-      }
+          .eq('journey_id', journeyToCancel.id)
+          .eq('status', 'active');
 
-      const { error: completedDeleteError } = await supabase
-        .from('completed_journeys')
-        .delete()
-        .eq('user_id', userId)
-        .eq('journey_id', journeyToCancel.id);
-
-      if (completedDeleteError && completedDeleteError.code !== 'PGRST116') {
-        console.error('Error deleting from completed_journeys:', completedDeleteError);
+        if (driverJourneyError) throw driverJourneyError;
       }
 
       if (refreshActiveJourney) {
@@ -364,6 +345,14 @@ const StopBlock = ({
       setHasActiveJourney(false);
       setJourneyToCancel(null);
       setShowCancelModal(false);
+      if (waitingStatus?.journeyId === journeyToCancel.id) {
+        if (autoDeleteTimerRef.current) clearTimeout(autoDeleteTimerRef.current);
+        if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
+        autoDeleteTimerRef.current = null;
+        countdownIntervalRef.current = null;
+        setWaitingStatus(null);
+        setAutoDeleteCountdown(30 * 60);
+      }
       
 
       setTimeout(() => {
@@ -376,52 +365,87 @@ const StopBlock = ({
     } finally {
       setCancelling(false);
     }
-  }, [journeyToCancel, refreshActiveJourney, checkActiveJourneyParticipation]);
+  }, [
+    autoDeleteTimerRef,
+    checkActiveJourneyParticipation,
+    countdownIntervalRef,
+    journeyToCancel,
+    refreshActiveJourney,
+    setAutoDeleteCountdown,
+    setWaitingStatus,
+    waitingStatus?.journeyId,
+  ]);
 
-  const handleWaitingSet = useCallback(async (routeId: string, transportType: string) => {
-    await checkActiveJourneyParticipation();
-    
-    if (hasActiveJourney) {
-      Alert.alert(
-        "Active Journey",
-        "You are currently participating in an active journey. Complete or cancel your current journey before starting a new one.",
-        [
-          { text: "OK", style: "cancel" },
-          { 
-            text: "Cancel Journey", 
-            style: "destructive",
-            onPress: () => setShowCancelModal(true)
-          }
-        ]
-      );
-      return;
+  const deleteWaitingStatus = useCallback(async () => {
+    try {
+      if (autoDeleteTimerRef.current) clearTimeout(autoDeleteTimerRef.current);
+      if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
+      autoDeleteTimerRef.current = null;
+      countdownIntervalRef.current = null;
+
+      const userId = (await supabase.auth.getSession()).data.session?.user.id;
+      const currentWaitingStatus = waitingStatusRef.current;
+      if (!userId) throw new Error('You need to sign in again before clearing this journey.');
+      if (!currentWaitingStatus?.journeyId) {
+        throw new Error('The active journey could not be found.');
+      }
+
+      const journeyId = currentWaitingStatus.journeyId;
+      const { error: participantError } = await supabase
+        .from('journey_participants')
+        .update({
+          is_active: false,
+          left_at: new Date().toISOString(),
+          status: 'arrived',
+        })
+        .eq('journey_id', journeyId)
+        .eq('user_id', userId)
+        .eq('is_active', true);
+
+      if (participantError) throw participantError;
+
+      const { error: waitingError } = await supabase
+        .from('stop_waiting')
+        .delete()
+        .eq('stop_id', currentWaitingStatus.stopId)
+        .eq('user_id', userId)
+        .eq('journey_id', journeyId);
+
+      if (waitingError) throw waitingError;
+
+      const { data: activeParticipants, error: participantsError } = await supabase
+        .from('journey_participants')
+        .select('id')
+        .eq('journey_id', journeyId)
+        .eq('is_active', true);
+
+      if (participantsError) throw participantsError;
+      if (!activeParticipants?.length) {
+        const { error: journeyError } = await supabase
+          .from('journeys')
+          .update({
+            status: 'cancelled',
+            last_ping_time: new Date().toISOString(),
+          })
+          .eq('id', journeyId);
+
+        if (journeyError) throw journeyError;
+      }
+
+      setWaitingStatus(null);
+      setAutoDeleteCountdown(30 * 60);
+      setHasActiveJourney(false);
+      setJourneyToCancel(null);
+      await refreshActiveJourney?.();
+    } catch (error) {
+      console.error('Error expiring waiting journey:', error);
+      Alert.alert('Error', 'Could not clear your expired waiting status. Please try again.');
     }
-
-    const userId = (await supabase.auth.getSession()).data.session?.user.id;
-    if (!userId) return;
-
-    const { data, error } = await supabase
-      .from('stop_waiting')
-      .insert({
-        stop_id: stopId,
-        user_id: userId,
-        route_id: routeId,
-        transport_type: transportType,
-      })
-      .select('created_at')
-      .single();
-
-    if (error) {
-    } else {
-      setWaitingStatus({ 
-        stopId, 
-        createdAt: data.created_at,
-        routeId,
-        transportType
-      });
-      startAutoDeleteTimer(data.created_at);
-    }
-  }, [hasActiveJourney, checkActiveJourneyParticipation, stopId, setWaitingStatus]);
+  }, [
+    refreshActiveJourney,
+    setAutoDeleteCountdown,
+    setWaitingStatus,
+  ]);
 
   const startAutoDeleteTimer = useCallback((createdAt: string) => {
     if (autoDeleteTimerRef.current) {
@@ -433,62 +457,112 @@ const StopBlock = ({
       countdownIntervalRef.current = null;
     }
 
-    const creationTime = new Date(createdAt).getTime();
-    const currentTime = new Date().getTime();
-    const elapsedTime = (currentTime - creationTime) / 1000;
-    const remainingTime = 300 - elapsedTime;
+    const elapsedSeconds = (Date.now() - new Date(createdAt).getTime()) / 1000;
+    const remainingSeconds = 30 * 60 - elapsedSeconds;
 
-    if (remainingTime > 0) {
-      setAutoDeleteCountdown(Math.floor(remainingTime));
-      autoDeleteTimerRef.current = setTimeout(() => {
-        deleteWaitingStatus();
-      }, remainingTime * 1000);
-
+    if (remainingSeconds > 0) {
+      setAutoDeleteCountdown(Math.floor(remainingSeconds));
+      autoDeleteTimerRef.current = setTimeout(deleteWaitingStatus, remainingSeconds * 1000);
       countdownIntervalRef.current = setInterval(() => {
-        setAutoDeleteCountdown((prev) => prev - 1);
+        setAutoDeleteCountdown((previous) => Math.max(0, previous - 1));
       }, 1000);
     } else {
-      deleteWaitingStatus();
+      void deleteWaitingStatus();
     }
-  }, [setAutoDeleteCountdown]);
+  }, [deleteWaitingStatus, setAutoDeleteCountdown]);
 
-  const deleteWaitingStatus = useCallback(async () => {
-    const userId = (await supabase.auth.getSession()).data.session?.user.id;
-    if (!userId) return;
+  const handleWaitingSet = useCallback((status: {
+    journeyId: string;
+    stopId: string;
+    createdAt: string;
+    routeId: string;
+    transportType: string;
+  }) => {
+    setWaitingStatus(status);
+    startAutoDeleteTimer(status.createdAt);
+    setHasActiveJourney(true);
+    if (activeJourney) setJourneyToCancel(activeJourney);
+  }, [activeJourney, setWaitingStatus, startAutoDeleteTimer]);
 
-    const { error } = await supabase
-      .from('stop_waiting')
-      .delete()
-      .eq('stop_id', stopId)
-      .eq('user_id', userId);
+  const handlePickedUp = useCallback(async () => {
+    if (!waitingStatus?.journeyId || !waitingStatus.routeId || isMarkingPickedUp) return;
 
-    if (!error) {
-      setWaitingStatus(null);
-      setCountdown(5);
-      setAutoDeleteCountdown(300);
-    }
-  }, [stopId, setWaitingStatus, setCountdown, setAutoDeleteCountdown]);
+    setIsMarkingPickedUp(true);
+    try {
+      const userId = (await supabase.auth.getSession()).data.session?.user.id;
+      if (!userId) throw new Error('You need to sign in again before boarding.');
 
-  const handlePickedUp = useCallback(() => {
-    if (countdownIntervalRef.current) {
-      clearInterval(countdownIntervalRef.current);
+      const { data: routeStop, error: routeStopError } = await supabase
+        .from('route_stops')
+        .select('order_number')
+        .eq('route_id', waitingStatus.routeId)
+        .eq('stop_id', waitingStatus.stopId)
+        .maybeSingle();
+
+      if (routeStopError) throw routeStopError;
+      if (!routeStop) throw new Error('Your boarding stop was not found on this route.');
+
+      const { data: participant, error: participantError } = await supabase
+        .from('journey_participants')
+        .update({ status: 'picked_up' })
+        .eq('journey_id', waitingStatus.journeyId)
+        .eq('user_id', userId)
+        .eq('is_active', true)
+        .select('id')
+        .maybeSingle();
+
+      if (participantError) throw participantError;
+      if (!participant) throw new Error('Your active journey participant could not be found.');
+
+      if (autoDeleteTimerRef.current) clearTimeout(autoDeleteTimerRef.current);
+      if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
+      autoDeleteTimerRef.current = null;
       countdownIntervalRef.current = null;
-    }
 
-    let timer = 5;
-    setCountdown(timer);
-    countdownIntervalRef.current = setInterval(() => {
-      setCountdown((prev) => prev - 1);
-      timer -= 1;
-      if (timer === 0) {
-        if (countdownIntervalRef.current) {
-          clearInterval(countdownIntervalRef.current);
-          countdownIntervalRef.current = null;
-        }
-        deleteWaitingStatus();
-      }
-    }, 1000);
-  }, [setCountdown, deleteWaitingStatus]);
+      const { data: updatedJourney, error: journeyError } = await supabase
+        .from('journeys')
+        .update({
+          current_stop_sequence: routeStop.order_number,
+          last_ping_time: new Date().toISOString(),
+        })
+        .eq('id', waitingStatus.journeyId)
+        .eq('status', 'in_progress')
+        .select('id')
+        .maybeSingle();
+
+      if (journeyError) throw journeyError;
+      if (!updatedJourney) throw new Error('This journey is no longer in progress.');
+
+      const { error: waitingError } = await supabase
+        .from('stop_waiting')
+        .delete()
+        .eq('stop_id', waitingStatus.stopId)
+        .eq('user_id', userId)
+        .eq('journey_id', waitingStatus.journeyId);
+
+      if (waitingError) throw waitingError;
+
+      setWaitingStatus(null);
+      setAutoDeleteCountdown(30 * 60);
+      await refreshActiveJourney?.();
+    } catch (error) {
+      console.error('Error marking journey participant as picked up:', error);
+      Alert.alert(
+        'Could not update journey',
+        error instanceof Error ? error.message : 'Please try again.'
+      );
+    } finally {
+      setIsMarkingPickedUp(false);
+    }
+  }, [
+    autoDeleteTimerRef,
+    countdownIntervalRef,
+    isMarkingPickedUp,
+    refreshActiveJourney,
+    setAutoDeleteCountdown,
+    setWaitingStatus,
+    waitingStatus,
+  ]);
 
   const formatCountdown = useCallback((seconds: number) => {
     const minutes = Math.floor(seconds / 60);
@@ -688,10 +762,11 @@ const StopBlock = ({
             variant === 'compact' && styles.compactButtonWithShadow
           ]}
           onPress={handlePickedUp}
+          disabled={isMarkingPickedUp}
         >
           <Square size={variant === 'compact' ? 24 : 20} color="white" />
           <Text style={variant === 'compact' ? styles.compactButtonText : styles.buttonText}>
-            {variant === 'compact' ? 'Done' : `Picked Up (${countdown}s)`}
+            {isMarkingPickedUp ? 'Updating...' : variant === 'compact' ? 'On board' : "I'm on board"}
           </Text>
         </TouchableOpacity>
       ) : (
@@ -729,8 +804,8 @@ const StopBlock = ({
                 onClose={handleCloseWaitingDrawer}
                 stopId={stopId}
                 stopName={stopName}
-                onWaitingSet={(routeId, transportType) => {
-                  handleWaitingSet(routeId, transportType);
+                onWaitingSet={(status) => {
+                  handleWaitingSet(status);
                   handleCloseWaitingDrawer();
                 }}
               />

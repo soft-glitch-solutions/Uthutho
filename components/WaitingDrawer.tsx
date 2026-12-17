@@ -40,7 +40,13 @@ interface WaitingDrawerProps {
   onClose: () => void;
   stopId: string;
   stopName: string;
-  onWaitingSet: () => void;
+  onWaitingSet: (status: {
+    journeyId: string;
+    stopId: string;
+    createdAt: string;
+    routeId: string;
+    transportType: string;
+  }) => void;
 }
 
 // Transport type filter options
@@ -204,7 +210,7 @@ export default function WaitingDrawer({
     }
   }, [isSearching]);
 
-  const emissionIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const emissionIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const startEmissionRotation = () => {
     // Initial random values
@@ -348,7 +354,10 @@ export default function WaitingDrawer({
       if (routesError) throw routesError;
 
       if (routesData && routesData.length > 0) {
-        const formattedRoutes = routesData.map(item => item.route).filter(route => route !== null);
+        const formattedRoutes = routesData.flatMap(({ route }) => {
+          if (Array.isArray(route)) return route.filter(Boolean) as Route[];
+          return route ? [route as Route] : [];
+        });
         setRoutes(formattedRoutes);
         return;
       }
@@ -438,6 +447,17 @@ export default function WaitingDrawer({
 
   const searchForExistingJourney = async (route: Route) => {
     try {
+      const { data: routeStop, error: routeStopError } = await supabase
+        .from('route_stops')
+        .select('order_number')
+        .eq('route_id', route.id)
+        .eq('stop_id', stopId)
+        .maybeSingle();
+
+      if (routeStopError) throw routeStopError;
+      if (!routeStop) throw new Error('This stop is not on the selected route.');
+
+      const activeSince = new Date(Date.now() - 30 * 60 * 1000).toISOString();
       const { data: existingJourneys, error } = await supabase
         .from('journeys')
         .select(`
@@ -445,12 +465,14 @@ export default function WaitingDrawer({
           created_at, 
           status, 
           last_ping_time,
+          current_stop_sequence,
           journey_participants!inner(user_id, joined_at)
         `)
         .eq('route_id', route.id)
         .eq('status', 'in_progress')
         .eq('journey_participants.is_active', true)
-        .gte('last_ping_time', new Date(Date.now() - 10 * 60 * 1000).toISOString())
+        .lte('current_stop_sequence', routeStop.order_number)
+        .gte('last_ping_time', activeSince)
         .order('created_at', { ascending: false })
         .limit(1);
 
@@ -489,12 +511,19 @@ export default function WaitingDrawer({
       const result = await createOrJoinJourney(
         stopId,
         route.id,
-        route.transport_type
+        route.transport_type,
+        journeyId
       );
 
       if (result.success) {
         await awardPoints(1);
-        onWaitingSet();
+        onWaitingSet({
+          journeyId: result.journeyId,
+          stopId: result.stopId,
+          createdAt: result.createdAt,
+          routeId: result.routeId,
+          transportType: result.transportType,
+        });
         setIsSearching(false);
         setSelectedRoute(null);
         onClose();
@@ -523,7 +552,13 @@ export default function WaitingDrawer({
         }
         
         await awardPoints(2);
-        onWaitingSet();
+        onWaitingSet({
+          journeyId: result.journeyId,
+          stopId: result.stopId,
+          createdAt: result.createdAt,
+          routeId: result.routeId,
+          transportType: result.transportType,
+        });
       } else {
         Alert.alert('Error', result.error || 'Failed to create journey');
       }
@@ -550,7 +585,13 @@ export default function WaitingDrawer({
       if (result.success) {
         await createDriverJourneyEntry(route, result.journeyId);
         await awardPoints(2);
-        onWaitingSet();
+        onWaitingSet({
+          journeyId: result.journeyId,
+          stopId: result.stopId,
+          createdAt: result.createdAt,
+          routeId: result.routeId,
+          transportType: result.transportType,
+        });
       } else {
         Alert.alert('Error', result.error || 'Failed to create driver journey');
       }
@@ -582,13 +623,15 @@ export default function WaitingDrawer({
         return;
       }
 
-      const { data: firstStop } = await supabase
-        .from('stops')
-        .select('id')
-        .eq('route_id', route.id)
-        .order('order_number', { ascending: true })
+      const { data: existingJourney, error: existingJourneyError } = await supabase
+        .from('driver_journeys')
+        .select('journey_id')
+        .eq('journey_id', journeyId)
         .limit(1)
-        .single();
+        .maybeSingle();
+
+      if (existingJourneyError) throw existingJourneyError;
+      if (existingJourney) return;
 
       const { error: createError } = await supabase
         .from('driver_journeys')
@@ -596,7 +639,7 @@ export default function WaitingDrawer({
           driver_id: driverData.id,
           journey_id: journeyId,
           route_id: route.id,
-          current_stop_id: firstStop?.id || null,
+          current_stop_id: stopId,
           status: 'active'
         });
 

@@ -1,5 +1,5 @@
 // components/journey/hooks/useJourneyData.ts
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { JourneyStop, Passenger, ChatMessage } from '@/types/journey';
@@ -7,6 +7,8 @@ import { useJourneyContext } from '@/context/JourneyContext';
 
 export function useJourneyData() {
   const { activeJourney, refreshActiveJourney } = useJourneyContext();
+  const refreshJourneyRef = useRef(refreshActiveJourney);
+  refreshJourneyRef.current = refreshActiveJourney;
   
   const [journeyStops, setJourneyStops] = useState<JourneyStop[]>([]);
   const [otherPassengers, setOtherPassengers] = useState<Passenger[]>([]);
@@ -55,6 +57,43 @@ export function useJourneyData() {
     if (!activeJourney?.id || !currentUserId) return;
     loadCurrentUserStop();
     loadParticipantStatus();
+  }, [activeJourney?.id, currentUserId]);
+
+  useEffect(() => {
+    if (!activeJourney?.id || !currentUserId) return;
+
+    const channel = supabase
+      .channel(`journey-participant-${activeJourney.id}-${currentUserId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'journey_participants',
+          filter: `journey_id=eq.${activeJourney.id}`,
+        },
+        (payload) => {
+          if (payload.new.user_id !== currentUserId) return;
+
+          const nextStatus = payload.new.status;
+          if (
+            nextStatus === 'waiting' ||
+            nextStatus === 'picked_up' ||
+            nextStatus === 'arrived'
+          ) {
+            setParticipantStatus(nextStatus);
+          }
+
+          if (payload.new.is_active === false) {
+            void refreshJourneyRef.current();
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
   }, [activeJourney?.id, currentUserId]);
 
   const getCurrentUser = async () => {

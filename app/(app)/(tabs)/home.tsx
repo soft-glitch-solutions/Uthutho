@@ -28,6 +28,7 @@ import {
   CloudSun,
   Bus,
   Footprints,
+  Gamepad2,
   Menu,
   Navigation,
   Search,
@@ -161,6 +162,7 @@ interface LocationCoords {
   lng: number;
   speed: number | null;
   accuracy: number | null;
+  heading: number | null;
   timestamp: number;
 }
 
@@ -699,6 +701,7 @@ export default function HomeScreen() {
               lng: pos.coords.longitude,
               speed: pos.coords.speed,
               accuracy: pos.coords.accuracy,
+              heading: pos.coords.heading,
               timestamp: pos.timestamp,
             });
             requestNearbyStops(pos.coords.latitude, pos.coords.longitude);
@@ -710,6 +713,7 @@ export default function HomeScreen() {
                   lng: update.coords.longitude,
                   speed: update.coords.speed,
                   accuracy: update.coords.accuracy,
+                  heading: update.coords.heading,
                   timestamp: update.timestamp,
                 });
               },
@@ -755,6 +759,7 @@ export default function HomeScreen() {
         lng: current.coords.longitude,
         speed: current.coords.speed,
         accuracy: current.coords.accuracy,
+        heading: current.coords.heading,
         timestamp: current.timestamp,
       });
       requestNearbyStops(current.coords.latitude, current.coords.longitude);
@@ -772,6 +777,7 @@ export default function HomeScreen() {
             lng: loc.coords.longitude,
             speed: loc.coords.speed,
             accuracy: loc.coords.accuracy,
+            heading: loc.coords.heading,
             timestamp: loc.timestamp,
           });
         }
@@ -1605,6 +1611,22 @@ export default function HomeScreen() {
     }
   };
 
+  const handleOpenGoogleNavigation = async () => {
+    const destination = journeyPath[journeyPath.length - 1];
+    if (!destination) {
+      Alert.alert('Navigation unavailable', 'This route does not have a mapped destination yet.');
+      return;
+    }
+
+    const url = `https://www.google.com/maps/dir/?api=1&destination=${destination.latitude},${destination.longitude}&travelmode=driving&dir_action=navigate`;
+    try {
+      await Linking.openURL(url);
+    } catch (error) {
+      console.error('Could not open Google Maps navigation:', error);
+      Alert.alert('Google Maps unavailable', 'Unable to open turn-by-turn navigation right now.');
+    }
+  };
+
   const handleJourneyFeedback = async (answer: string) => {
     if (
       !activeJourney?.id ||
@@ -1689,6 +1711,7 @@ export default function HomeScreen() {
             journeyPath={activeJourney ? journeyPath : selectedTransitRoute?.path || []}
             journeyTransportType={activeJourney?.routes?.transport_type || selectedTransitRoute?.transportType || null}
             followUser={!!activeJourney}
+            navigationMode={journeyData.participantStatus === 'picked_up'}
             focusLocation={!activeJourney && searchedLocation ? {
               latitude: searchedLocation.latitude,
               longitude: searchedLocation.longitude,
@@ -2030,6 +2053,30 @@ export default function HomeScreen() {
                   </TouchableOpacity>
                 )}
               </View>
+
+              {(journeyData.participantStatus === 'waiting' ||
+                (journeyData.participantStatus === 'picked_up' && !journeyData.isDriver)) && (
+                <View style={styles.journeyToolsRow}>
+                  <TouchableOpacity
+                    accessibilityRole="button"
+                    onPress={() => router.push('/game')}
+                    style={[styles.journeyToolButton, { borderColor: colors.border, backgroundColor: `${colors.primary}12` }]}
+                  >
+                    <Gamepad2 size={15} color={colors.primary} />
+                    <Text style={[styles.journeyToolText, { color: colors.primary }]}>Play Routes</Text>
+                  </TouchableOpacity>
+                  {journeyData.participantStatus === 'picked_up' && (
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      onPress={handleOpenGoogleNavigation}
+                      style={[styles.journeyToolButton, { borderColor: colors.border, backgroundColor: colors.primary }]}
+                    >
+                      <Navigation size={15} color="#ffffff" />
+                      <Text style={[styles.journeyToolText, { color: '#ffffff' }]}>Google navigation</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              )}
             </View>
           )}
 
@@ -2754,6 +2801,25 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
+  },
+  journeyToolsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  journeyToolButton: {
+    flex: 1,
+    minHeight: 36,
+    paddingHorizontal: 10,
+    borderRadius: 13,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  journeyToolText: {
+    fontSize: 11,
+    fontWeight: '800',
   },
   journeyActionButton: {
     minWidth: 112,

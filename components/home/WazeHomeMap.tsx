@@ -60,7 +60,7 @@ export interface MapViewport {
 }
 
 export interface WazeHomeMapProps {
-  userLocation: { lat: number; lng: number } | null;
+  userLocation: { lat: number; lng: number; heading?: number | null } | null;
   userAvatarUrl?: string | null;
   stops: HomeMapStop[];
   hubs?: HomeMapHub[];
@@ -70,6 +70,7 @@ export interface WazeHomeMapProps {
   journeyPath?: Array<{ latitude: number; longitude: number }>;
   journeyTransportType?: string | null;
   followUser?: boolean;
+  navigationMode?: boolean;
   selectedStopId: string | null;
   selectedAmenityId?: string | null;
   selectedIncidentId?: string | null;
@@ -2598,6 +2599,7 @@ const NativeMobileHomeMap: React.FC<WazeHomeMapProps> = ({
   journeyPath = [],
   journeyTransportType,
   followUser = false,
+  navigationMode = false,
   selectedStopId,
   selectedAmenityId = null,
   selectedIncidentId = null,
@@ -2670,10 +2672,10 @@ const NativeMobileHomeMap: React.FC<WazeHomeMapProps> = ({
         : { latitude: -33.9249, longitude: 18.4241 };
     return {
       ...center,
-      latitudeDelta: 0.05,
-      longitudeDelta: 0.05,
+      latitudeDelta: navigationMode ? 0.008 : 0.05,
+      longitudeDelta: navigationMode ? 0.008 : 0.05,
     };
-  }, [userLocation, focusLocation]);
+  }, [userLocation, focusLocation, navigationMode]);
 
   useEffect(() => {
     if (!ready || !mapRef.current) return;
@@ -2681,12 +2683,24 @@ const NativeMobileHomeMap: React.FC<WazeHomeMapProps> = ({
 
     if (followUser && userLocation) {
       hasCenteredOnUserRef.current = true;
+      if (navigationMode && typeof map.animateCamera === 'function') {
+        map.animateCamera(
+          {
+            center: { latitude: userLocation.lat, longitude: userLocation.lng },
+            heading: Number.isFinite(userLocation.heading) ? userLocation.heading : 0,
+            pitch: 48,
+            zoom: 18,
+          },
+          { duration: 450 }
+        );
+        return;
+      }
       map.animateToRegion(
         {
           latitude: userLocation.lat,
           longitude: userLocation.lng,
-          latitudeDelta: 0.015,
-          longitudeDelta: 0.015,
+          latitudeDelta: navigationMode ? 0.006 : 0.015,
+          longitudeDelta: navigationMode ? 0.006 : 0.015,
         },
         400
       );
@@ -2735,7 +2749,7 @@ const NativeMobileHomeMap: React.FC<WazeHomeMapProps> = ({
         450
       );
     }
-  }, [ready, userLocation, focusLocation, journeyPath, followUser]);
+  }, [ready, userLocation, focusLocation, journeyPath, followUser, navigationMode]);
 
   useEffect(() => {
     if (!ready || recenterNonce === 0 || !userLocation || !mapRef.current) return;
@@ -2799,7 +2813,9 @@ const NativeMobileHomeMap: React.FC<WazeHomeMapProps> = ({
         initialRegion={initialRegion}
         showsUserLocation={!!userLocation}
         showsMyLocationButton={false}
-        showsCompass={false}
+        showsCompass={navigationMode}
+        rotateEnabled={navigationMode}
+        pitchEnabled={navigationMode}
         toolbarEnabled={false}
         loadingEnabled
         onMapReady={() => setReady(true)}
@@ -3030,13 +3046,71 @@ const NativeMobileHomeMap: React.FC<WazeHomeMapProps> = ({
 };
 
 export const WazeHomeMap: React.FC<WazeHomeMapProps> = (props) => {
+  const [navigationPath, setNavigationPath] = useState<Array<{ latitude: number; longitude: number }>>([]);
+  const originLatitude = props.journeyPath?.[0]?.latitude;
+  const originLongitude = props.journeyPath?.[0]?.longitude;
+  const destinationLatitude = props.journeyPath && props.journeyPath.length > 1
+    ? props.journeyPath[props.journeyPath.length - 1].latitude
+    : undefined;
+  const destinationLongitude = props.journeyPath && props.journeyPath.length > 1
+    ? props.journeyPath[props.journeyPath.length - 1].longitude
+    : undefined;
+
+  useEffect(() => {
+    if (
+      !props.navigationMode ||
+      typeof originLatitude !== 'number' ||
+      !Number.isFinite(originLatitude) ||
+      typeof originLongitude !== 'number' ||
+      !Number.isFinite(originLongitude) ||
+      typeof destinationLatitude !== 'number' ||
+      !Number.isFinite(destinationLatitude) ||
+      typeof destinationLongitude !== 'number' ||
+      !Number.isFinite(destinationLongitude)
+    ) {
+      setNavigationPath([]);
+      return;
+    }
+
+    let active = true;
+    setNavigationPath([]);
+    void getRoadRouteGeometry(
+      { latitude: originLatitude, longitude: originLongitude },
+      { latitude: destinationLatitude, longitude: destinationLongitude },
+      'DRIVING'
+    )
+      .then((route) => {
+        if (active) setNavigationPath(route?.points || []);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setNavigationPath([]);
+          console.warn('Could not load the road route for journey navigation:', error);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [
+    props.navigationMode,
+    originLatitude,
+    originLongitude,
+    destinationLatitude,
+    destinationLongitude,
+  ]);
+
+  const mapProps = props.navigationMode
+    ? { ...props, journeyPath: navigationPath }
+    : props;
+
   if (Platform.OS === 'web') {
-    return <WebGoogleHomeMap {...props} />;
+    return <WebGoogleHomeMap {...mapProps} />;
   }
   if (MapView && Marker) {
-    return <NativeMobileHomeMap {...props} />;
+    return <NativeMobileHomeMap {...mapProps} />;
   }
-  return <WazeLeafletMap {...props} />;
+  return <WazeLeafletMap {...mapProps} />;
 };
 
 const styles = StyleSheet.create({

@@ -86,7 +86,7 @@ export function useLocationUpdates(
       console.log('Missing journeyId or userId for location update');
       return false;
     }
-    if (!appIsActive) return false;
+    if (!appIsActive || participantStatus !== 'picked_up') return false;
 
     try {
       console.log('Updating location in database:', {
@@ -96,25 +96,24 @@ export function useLocationUpdates(
         userId: currentUserId
       });
       
-      if (participantStatus === 'picked_up') {
-        const { error } = await supabase
-          .from('journey_participants')
-          .update({
-            latitude: location.latitude,
-            longitude: location.longitude,
-            last_location_update: new Date().toISOString()
-          })
-          .eq('journey_id', activeJourneyId)
-          .eq('user_id', currentUserId)
-          .eq('is_active', true);
+      const { error } = await supabase
+        .from('journey_participants')
+        .update({
+          latitude: location.latitude,
+          longitude: location.longitude,
+          last_location_update: new Date().toISOString()
+        })
+        .eq('journey_id', activeJourneyId)
+        .eq('user_id', currentUserId)
+        .eq('is_active', true)
+        .eq('status', 'picked_up');
 
-        if (error) {
-          console.error('Error updating location in database:', error);
-          throw error;
-        }
+      if (error) {
+        console.error('Error updating location in database:', error);
+        throw error;
       }
 
-      if (appIsActive && (location.accuracy === null || location.accuracy <= 100)) {
+      if (location.accuracy === null || location.accuracy <= 100) {
         const speed = Number.isFinite(location.speed) && (location.speed ?? -1) >= 0
           ? location.speed
           : null;
@@ -150,6 +149,14 @@ export function useLocationUpdates(
           throw trackError;
         }
       }
+
+      const { error: pingError } = await supabase
+        .from('journeys')
+        .update({ last_ping_time: new Date().toISOString() })
+        .eq('id', activeJourneyId)
+        .eq('status', 'in_progress');
+
+      if (pingError) throw pingError;
 
       console.log('Location updated successfully');
       return true;
@@ -266,7 +273,7 @@ export function useLocationUpdates(
     let isUpdating = false;
 
     const startPeriodicUpdates = async () => {
-      if ((participantStatus === 'waiting' || participantStatus === 'picked_up') && activeJourneyId && currentUserId && appIsActive) {
+      if (participantStatus === 'picked_up' && activeJourneyId && currentUserId && appIsActive) {
         console.log('Starting periodic location updates for user:', currentUserId);
         
         // First update immediately
@@ -313,7 +320,7 @@ export function useLocationUpdates(
     };
   }, [participantStatus, activeJourneyId, currentUserId, appIsActive, updateLocationWithRetry]);
 
-  // Clean up location updates when status changes away from picked_up
+  // Clear live location when the user is no longer on board.
   useEffect(() => {
     if (participantStatus !== 'picked_up' && activeJourneyId && currentUserId) {
       console.log('Clearing location data for non-picked_up status');

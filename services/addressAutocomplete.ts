@@ -1,5 +1,6 @@
 // services/addressAutocomplete.ts
 import { Platform } from 'react-native';
+import Constants from 'expo-constants';
 import { getHomeMapApiKey } from '@/utils/mapConfig';
 
 export interface AddressSuggestion {
@@ -34,7 +35,9 @@ export const getGooglePlacesApiKey = (): string => {
   if (Platform.OS === 'web') {
     return process.env.EXPO_PUBLIC_WEB_GOOGLE_PLACES_API_KEY || getHomeMapApiKey() || '';
   }
-  return process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY || getHomeMapApiKey() || '';
+  const configuredPlacesKey = Constants.expoConfig?.extra?.googlePlacesApiKey;
+  return process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY ||
+    (typeof configuredPlacesKey === 'string' ? configuredPlacesKey : '');
 };
 
 // Global references for Google Maps API (web only)
@@ -254,12 +257,14 @@ async function searchNativePlacesNew(
 ): Promise<AddressSuggestion[]> {
   const apiKey = getGooglePlacesApiKey();
   if (!apiKey) {
-    throw new Error('Google Places API key is missing for native search');
+    throw new Error(
+      'Google Places API key is missing. Configure EXPO_PUBLIC_GOOGLE_PLACES_API_KEY with a Places API (New) key.'
+    );
   }
 
   const requestBody: Record<string, unknown> = {
     input: query,
-    includedRegionCodes: [(options?.countryCode || 'za').toUpperCase()],
+    includedRegionCodes: [(options?.countryCode || 'za').toLowerCase()],
   };
   if (Number.isFinite(options?.userLat) && Number.isFinite(options?.userLon)) {
     requestBody.locationBias = {
@@ -284,7 +289,7 @@ async function searchNativePlacesNew(
   const autocompleteData = await autocompleteResponse.json();
   if (!autocompleteResponse.ok) {
     throw new Error(
-      autocompleteData?.error?.message || `Google Places autocomplete failed (${autocompleteResponse.status})`
+      formatPlacesApiError(autocompleteData, autocompleteResponse.status, 'autocomplete')
     );
   }
 
@@ -307,7 +312,7 @@ async function searchNativePlacesNew(
       const place = await detailsResponse.json();
       if (!detailsResponse.ok) {
         throw new Error(
-          place?.error?.message || `Google Places details failed (${detailsResponse.status})`
+          formatPlacesApiError(place, detailsResponse.status, 'place details')
         );
       }
 
@@ -340,6 +345,32 @@ async function searchNativePlacesNew(
     validResults.sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
   }
   return validResults;
+}
+
+function formatPlacesApiError(
+  response: unknown,
+  statusCode: number,
+  operation: string
+): string {
+  const error =
+    typeof response === 'object' &&
+    response !== null &&
+    'error' in response &&
+    typeof response.error === 'object' &&
+    response.error !== null
+      ? response.error
+      : null;
+  const message =
+    error && 'message' in error && typeof error.message === 'string'
+      ? error.message
+      : `HTTP ${statusCode}`;
+  if (
+    statusCode === 403 ||
+    (error && 'status' in error && error.status === 'PERMISSION_DENIED')
+  ) {
+    return `Google Places denied ${operation}. Enable Places API (New) and billing, and configure a dedicated Places web-service key; an Android-restricted Maps SDK key cannot authorize this REST request. ${message}`;
+  }
+  return `Google Places ${operation} failed (${statusCode}): ${message}`;
 }
 
 export async function searchAddresses(
@@ -444,7 +475,7 @@ export async function searchAddresses(
 
     return await searchNativePlacesNew(trimmed, limit, options);
   } catch (error) {
-    console.warn('Google address search fallback triggered:', error);
+    console.warn('Google address search failed:', error);
     if (Platform.OS !== 'web') {
       throw error;
     }
@@ -488,7 +519,7 @@ export async function reverseGeocode(
         });
       });
     } else {
-      const apiKey = getGooglePlacesApiKey();
+      const apiKey = getHomeMapApiKey();
       if (!apiKey) {
         console.warn('Google Places API key is missing for native');
         return null;

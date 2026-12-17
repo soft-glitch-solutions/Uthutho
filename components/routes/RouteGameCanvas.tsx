@@ -58,7 +58,7 @@ export default function RouteGameCanvas({ animate, onMove, onTap, renderFrame }:
     let frameId = 0;
     let lastPaint = 0;
     const paint = (time: number) => {
-      if (time - lastPaint >= 1000 / 30) {
+      if (time - lastPaint >= 1000 / 45) {
         lastPaint = time;
         setFrame((frame) => frame + 1);
       }
