@@ -1,5 +1,5 @@
 import { Tabs } from 'expo-router';
-import { House, User, Rss, Bus, WalletCards, Search, Map } from 'lucide-react-native';
+import { House, User, Rss, Gamepad2, WalletCards, Search, Map } from 'lucide-react-native';
 import { View, Text, Dimensions, Pressable, Image, Platform } from 'react-native';
 import Animated, {
   useSharedValue,
@@ -608,9 +608,9 @@ export default function EnhancedTabLayout() {
         <Tabs.Screen
           name="services"
           options={{
-            title: 'Services',
+            title: 'Extra',
             tabBarIcon: ({ color, size, focused }) => (
-              <Bus color={color} size={size} />
+              <Gamepad2 color={color} size={size} />
             ),
           }}
         />

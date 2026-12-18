@@ -30,9 +30,9 @@ const services = [
   },
   {
     title: 'Long Distance',
-    description: 'Plan a longer journey with the route map.',
+    description: 'Browse South African intercity bus and minibus providers.',
     icon: MapPinned,
-    destination: '/home',
+    destination: '/long-distance',
   },
   {
     title: 'Carpool',
@@ -54,18 +54,18 @@ const arcadeGames = [
   {
     id: 'bus',
     title: 'Bus Stop Rush',
-    description: 'Jump potholes and collect fares.',
+    description: 'Fit passenger groups into the grid, clear full rows and columns, and dispatch buses to beat each level.',
     icon: Bus,
     accent: '#34d399',
-    tag: 'PLATFORMER',
+    tag: 'BUS PUZZLE',
   },
   {
     id: 'train',
     title: 'Signal Switch',
-    description: 'Run the tracks and switch at green signals.',
+    description: 'Rotate track pieces to route trains to their stations.',
     icon: TrainFront,
     accent: '#38bdf8',
-    tag: 'TRACK PLATFORMER',
+    tag: 'TRAIN PUZZLE',
   },
 ] as const;
 
@@ -84,11 +84,11 @@ export default function ServicesScreen() {
         </Text>
 
         <Text style={[styles.title, { color: colors.text }]}>
-          Services
+          Extra
         </Text>
 
         <Text style={[styles.subtitle, { color: colors.mutedText }]}>
-          Choose the transport service that fits your journey.
+          Explore transport services, long-distance travel and games.
         </Text>
 
         <View style={styles.serviceList}>
